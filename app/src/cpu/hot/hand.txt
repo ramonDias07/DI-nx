@@ -1,0 +1,4 @@
+# di-nx: guest functions with a HAND-WRITTEN native (app/src/cpu/hot/banjo_hand_natives.h). None: a hand-written native
+# comes only from a console profile of this game (docs/optimising-functions.md).
+#
+#   <address or generated name> [id=<namespace suffix>] [exact=<registers>]

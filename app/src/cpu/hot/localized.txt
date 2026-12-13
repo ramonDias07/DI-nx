@@ -1,0 +1,2 @@
+# di-nx: the localized native copies (tools/localize_native.py --list; docs/optimising-functions.md). Empty until this
+# game has a profile. A line is "<address> [options] <what>".

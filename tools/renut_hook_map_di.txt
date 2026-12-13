@@ -1,0 +1,161 @@
+# di-nx (2026-12-10): Renut's Direct3D hooks placed in Dead Island (XDK 2.0.20500, D3D9 without LTCG).
+# One line per hook: <the hook line's address now in the tree (Beautiful Katamari's, XDK 5632)> <DI address or -> <evidence>.
+# Format: lp2-nx tools/renut_hook_map_lp2.txt. Read by tools/renut_hook_remap_di.py before the state tables (render
+# 0x832EBB88 x101, sampler 0x832EC048 x20, {getter, setter, default}, read only by InitializeApiState 0x831538F8).
+# Written by tools/renut_hook_map_di_build.py. Evidence: "paired by align/shape/caller_of/callee_of" = tools/renut_pair_lp2_di.py
+# against LP2 (XDK 9328, its hand map), score; "sigmatch both/lp2/lp3" = xdk_sigmatch leads (out/hooks/union.txt);
+# "by hand" = read in DI's image (tools/di_d3d_lib.py, tools/ppc_dis.py). `=Handler` swaps the handler. DI's D3D: 0x83138000-0x83160000.
+#
+# UNPROVED (applied to app/src 2026-12-11, no build/console test yet):
+#   - VS/PS SetShaderConstantI 83148400/83148458: same body, told apart only by the base (2535 VS, 2551 PS = XDK layout order).
+#   - Pairs below 0.90 with no sigmatch lead: XenonGpu_Initialize 0.83, SetRingBufferParameters 0.89, Swap 0.89,
+#     D3DResource_Destroy 0.81, GetSubresourceLayout 0.85 (each still the best and only candidate in its caller/callee set).
+#   - DrawIndexedTessellatedVertices left unhooked: candidates 8314F970 / 8314FD90, neither proved.
+#   - Device offsets by range only (no instruction read): clear/resolve 13436/13448/13464/13468 (see out/hooks/RELATORIO.md).
+#   - Private words 0x2A80+ moved +128 by hand in app/src (counts: LP2 10896/10908/10940 = DI 11024/11036/11068).
+#
+# Device, creation, presentation, ring, fences
+824E0590  8314B890  D3DDevice_InsertCallback: LP2 826AF890, paired by shape 1.00; sigmatch both agrees
+824D01C8  83142BE8  D3DDevice_AddRef: by hand: lwarx/stwcx. increments device+60 and returns the count; sigmatch lp3 lead agrees
+824D0430  83142C98  D3DDevice_AcquireThreadOwnership: LP2 826B5030, paired by shape 1.00; sigmatch lp3 agrees
+824D0470  83142CD8  D3DDevice_ReleaseThreadOwnership: LP2 826B5070, paired by shape 1.00; sigmatch lp3 agrees
+824E6410  83143478  D3DDevice_GetDeviceCaps: by hand: memcpy 304 bytes from D3DCAPS9 0x82048098; sigmatch lp3 lead agrees (linked here, unlike LP2)
+82641498  831437A0  D3DDevice_GetDisplayMode: LP2 826AFD20, paired by align 1.00; no sigmatch lead
+8225D1D0  8314A500  D3DDevice_BlockOnFence (public): by hand: takes the global device (0x820005D8/DC by process type) and calls CDevice_BlockOnFence 8314A3E8(dev, fence, 6, 0, 0), as LP3 (type 6)
+824E89E8  8314C098  D3D_SynchronizeToPresentationInterval: LP2 826A9798, paired by caller_of_826BF648 1.00; no sigmatch lead
+8263D4B8  83146430  D3DResource_GetDevice: by hand: global device, AddRef 83142BE8, stw to *r4 (the handler exactly)
+824DE218  8313F848  D3DDevice_SetGammaRamp: LP2 826ACC98, paired by align 1.00; no sigmatch lead
+824DE2F8  8313F918  D3DDevice_SetPWLGamma: LP2 826ACD68, paired by align 1.00; no sigmatch lead
+824D0598  831431D8  Direct3D_CreateDevice: LP2 826B53B0, paired by shape 1.00; no sigmatch lead
+824D0368  83142C10  D3DDevice_Release: sigmatch lp3 lead; LP2 826B4F58 shape; calls Uninitialize 83154408 and frees
+824ED278  831540D0  D3D_XenonGpu_Initialize: LP2 826C1F08, paired by caller_of_826B48C8 0.83; no sigmatch lead
+824E11A0  831538F8  D3D_InitializeApiState: LP2 826C1798, paired by caller_of_826AAD10 1.00; no sigmatch lead
+824E1408  83153B60  D3D_InitializePresentationParameters: LP2 826C1A00, paired by caller_of_826ACC98 1.00; no sigmatch lead
+824E1B50  83154408  D3D_CDevice_Uninitialize: LP2 826C21F0, paired by caller_of_826B3C70 0.90; no sigmatch lead
+824E0298  8314B568  D3D_CDevice_KickOff: LP2 826AF570, paired by callee_of_826AA328 0.97; no sigmatch lead
+824E0110  8314B3E0  D3D_CDevice_KickOffSegment: LP2 826AF3E8, paired by shape 0.97; no sigmatch lead
+824E04B0  8314B7A0  D3D_CDevice_BeginRingBig: LP2 826AF7A0, paired by callee_of_826AFF50 1.00; sigmatch both agrees
+824DF3F0  8314A0D0  D3D_RingBufferDeviceAllocate: LP2 826AE408, paired by shape 1.00; no sigmatch lead
+821FC318  8314A300  D3D_CDevice_AllocateInlineData: LP2 826AE638, paired by shape 1.00; no sigmatch lead
+824E05E8  8314B8E8  D3DDevice_SetRingBufferParameters: LP2 826AF8E8, paired by shape 0.89; no sigmatch lead
+824E8E90  8314C4C8  D3DDevice_Swap: LP2 826A9BC8, paired by caller_of_826BF310 0.89; no sigmatch lead
+824DFC48  8314A3E8  D3D_CDevice_BlockOnFence: LP2 826AE720, paired by shape 1.00; no sigmatch lead
+824D0290  83142898  D3D_CBlocker_Check: LP2 826B4E30, paired by shape 1.00; no sigmatch lead
+824E03D0  8314B6A8  D3DDevice_IsFencePending: LP2 826AF6A8, paired by callee_of_826B0558 1.00; sigmatch lp3 agrees
+#
+# Draw, clear, resolve
+824D9D08  83149410  D3DDevice_DrawVertices: LP2 826B6B60, paired by shape 0.95; no sigmatch lead
+824DA0F0  83149828  D3DDevice_DrawIndexedVertices: LP2 826B6F50, paired by shape 0.95; no sigmatch lead
+824D92B8  83148F50  D3DDevice_BeginVertices: by hand: writes the ring end to +13716 (N&B 13444 -> LP2 13652 -> +64); only caller the game, 8272E258
+824F3248  8314DDA8  D3DDevice_ClearF: LP2 826B8550, paired by shape 0.97; no sigmatch lead
+824F3370  8314DEE0  D3DDevice_Clear: LP2 826B8678, paired by shape 1.00; sigmatch both agrees
+824F12B8  83152260  D3DDevice_Resolve (public): by hand: Present 8314CC00 calls it; it calls the internal 83151110 with r6=r7=0 inserted (the 9407 split); the internal has no other caller, so no raw hook is needed
+824E9428  8314CB50  D3DDevice_Present: by hand: call order as LP2 826AA228 (Sync 8314C098, SetRenderTarget 8313FED0, Resolve 83152260, KickOff 8314B568, Swap 8314C4C8)
+824D4930  831486A8  D3DDevice_SetVertexShader: LP2 826B41D8, paired by align 1.00; no sigmatch lead
+824D4630  831484E8  D3DDevice_SetPixelShader: LP2 826B4018, paired by align 1.00; no sigmatch lead
+#
+# State (non-table)
+824D2640  83142610  D3DDevice_SetTexture: LP2 826BA620, paired by shape 1.00; no sigmatch lead
+824DDFE0  8313F588  D3DDevice_SetStreamSource: LP2 826AC9D8, paired by align 1.00; no sigmatch lead
+824DE188  8313F730  D3DDevice_SetIndices: LP2 826ACB80, paired by align 1.00; no sigmatch lead
+824D4B48  83148878  D3DDevice_SetVertexDeclaration: LP2 826B43A8, paired by align 1.00; no sigmatch lead
+824DE730  8313FDA0  D3DDevice_SetViewport: LP2 826AD1F0, paired by align 1.00; sigmatch lp2 agrees
+824DE4B8  8313FB38  D3D_SetViewport: LP2 826ACF88, paired by align 1.00; no sigmatch lead
+824DDEE0  8313F490  D3DDevice_SetScissorRect: LP2 826AC8E0, paired by align 1.00; no sigmatch lead
+824DB8C8  8313CED8  D3D_SetSurfaceClip: LP2 826AA328, paired by align 1.00; no sigmatch lead
+824DE868  8313FED0  D3DDevice_SetRenderTarget: LP2 826AD320, paired by align 0.95; no sigmatch lead
+824DEBD0  83140260  D3DDevice_SetDepthStencilSurface: LP2 826AD670, paired by align 1.00; no sigmatch lead
+824DE7D0  8313FE40  D3D_SetSurfaceInfo: LP2 826AD290, paired by align 1.00; no sigmatch lead
+824EFA58  83150570  D3DDevice_SetPredication: LP2 826B1DE8, paired by shape 1.00; no sigmatch lead
+824D4CD8  83148A00  D3DDevice_SetShaderGPRAllocation: by hand: vs==0 && ps==0 -> 64/64, flags&1, rlwimi into +11048; the game calls (dev, 0, 0, 0); 13 callers
+824D3FE0  8313FA40  D3D_CleanupGprAllocationSetup: LP2 826ACE90, paired by align 1.00; no sigmatch lead
+824E67C8  831438F0  D3DDevice_SetScreenExtentQueryMode: by hand: rlwimi r4 into bits 12-13 of +11044 (native Insert(..,12,2)), register 0xF01; callers 8313FA40 and InitializeApiState
+824D0488  83142EA8  D3DDevice_UnsetAll: LP2 826B5080, paired by caller_of_826AC9D8 1.00; no sigmatch lead
+824E0518  8314B818  D3DDevice_BlockUntilIdle: by hand: KickOff if full, packet 1480 / 0x20000, BlockOnFence(dev, +11036, 4, 0, 0), spin on +11140; matches LP3 823DA8E8 (packet 1480, type 4, spin +11152); 10 internal callers
+82636EC8  83140538  D3DDevice_SetRenderTarget_Thunk: by hand: one instruction, b 8313FED0 (SetRenderTarget); 6 game call sites
+82636ED0  8313F7C0  D3DDevice_GetRenderTarget: by hand: lwzx device+(3172+index)*4 (RTs at +12688), resource AddRef 831463B8, returns it
+82636F10  8313F808  D3DDevice_GetDepthStencilSurface: by hand: lwz +12704, AddRef, returns it
+82636E40  8313F6A8  D3DDevice_GetStreamSource: LP2 826ACAF8, paired by align 1.00; no sigmatch lead
+824D4470  83148340  D3DDevice_SetVertexShaderConstantB: LP2 826B3E30, paired by align 1.00; sigmatch both agrees
+824D44D0  831483A0  D3DDevice_SetPixelShaderConstantB: LP2 826B3E90, paired by align 1.00; sigmatch both agrees
+826374B0  83148400  D3DDevice_SetVertexShaderConstantI: by hand: stores at device+(2535+start)*4+4 = 10144+4*start, r5 data, r6 count, dirty bit at +32
+82637500  83148458  D3DDevice_SetPixelShaderConstantI: by hand: same body, base 2551 (+64 bytes); VS/PS order by layout, not proved apart
+8263ED90  83148F40  D3DDevice_EndVertices (the base's EndIndexedVertices line; its handler is the EndVertices one, state.cpp:257): by hand: reads +13716; keep ON with BeginVertices (dmc_devil DMC-02)
+#
+# Shaders
+824D6120  83148E00  D3DDevice_CreateVertexShader: LP2 826B4BE0, paired by align 1.00; sigmatch both agrees
+824D6010  83148C18  D3DDevice_CreatePixelShader: LP2 826B49F8, paired by align 1.00; sigmatch both agrees
+824D4C50  83148980  D3DDevice_CreateVertexDeclaration: LP2 826B44B0, paired by align 1.00; sigmatch both agrees
+824D4838  83148D08  XGRegisterVertexShader: LP2 826B4AE8, paired by align 1.00; sigmatch both agrees
+826375A0  831484B0  XGRegisterPixelShader: LP2 826B3FE0, paired by align 1.00; sigmatch both agrees
+#
+# Resources
+824D23F8  831423B0  D3DDevice_CreateSurface: LP2 826BA408, paired by shape 1.00; sigmatch lp2 agrees
+824DB028  83146F28  D3DResource_Destroy: LP2 826BB500, paired by callee_of_826BBA68 0.81; no sigmatch lead
+824DB448  83146150  D3D_UnlockResource: LP2 826BA840, paired by shape 1.00; sigmatch lp2 agrees
+824DB7B0  83146610  D3DVertexBuffer_Unlock: LP2 826BABE8, paired by shape 1.00; sigmatch both agrees
+824D0700  831406A0  D3DSurface_UnlockRect: by hand; sigmatch lp3 lead agrees
+824DB210  831471D0  =LockResource_unused_hook D3D_LockResource: LP2 826BB720 shape 1.00; second argument unused (11164+ form): see out/hooks/arg_regs_di.txt
+824DB760  83147598  D3DVertexBuffer_Lock: LP2 826BBAE8, paired by shape 1.00; sigmatch lp2 agrees
+824DB870  83147630  D3DIndexBuffer_Lock: sigmatch lp2 lead; checked by hand
+824D1918  83141888  =D3D_LockSurface_unused_hook D3D_LockSurface: LP2 826B9A48 shape 1.00; second argument unused: see out/hooks/arg_regs_di.txt
+824D19E0  83141960  =D3D_Lock2DSurface_unused_hook D3D_Lock2DSurface: LP2 826B9B20 shape 1.00; second argument unused: see out/hooks/arg_regs_di.txt
+824D1A70  831419F0  D3D_Lock3DSurface: by hand
+8263E958  831421B0  D3DArrayTexture_LockRect: by hand (the union lead 823A0000 MULTI is wrong)
+824D2148  831420D0  D3DLineTexture_LockRect: by hand (the lp3 lead 831391B8 is a XamEnumerate wrapper)
+824D25B8  83142580  D3DSurface_LockRect: by hand
+824D2620  831425F0  D3DVolume_LockBox: by hand
+8263EA48  83142288  D3D_Lock3DSurface_Thunk: by hand
+824DB550  831463B8  D3DResource_AddRef: LP2 826BAAA8, paired by callee_of_826ACAF8 1.00; sigmatch both agrees
+824DB5C8  83147518  D3DResource_Release: LP2 826BBA68, paired by shape 1.00; sigmatch both agrees
+824DAF98  831460C0  D3DResource_GetType: LP2 826BA7B0, paired by shape 1.00; sigmatch both agrees
+824D2520  831424E8  D3DSurface_GetDesc: LP2 826BA540, paired by shape 1.00; sigmatch both agrees
+824D25D8  831425A8  D3DVolume_GetDesc: LP2 826BA5D8, paired by shape 1.00; sigmatch both agrees
+824D1258  831411A0  D3D_Get2DSurfaceDesc: LP2 826B9360, paired by callee_of_826BA540 1.00; sigmatch both agrees
+8263E970  831420F0  D3D_Get2DSurfaceDesc_Thunk: by hand (the union lead 823A0000 is wrong)
+824D1358  831412A0  D3D_Get3DSurfaceDesc: LP2 826B9460, paired by callee_of_826BA5D8 1.00; sigmatch both agrees
+8263E978  831421D0  D3D_Get3DSurfaceDesc_Thunk: by hand (the union lead 823A0000 is wrong)
+824D0E90  83140DD0  D3D_GetLevelLayout: LP2 826B8F90, paired by shape 1.00; sigmatch lp2 agrees
+824D1458  831413A0  D3D_GetSubresourceLayout: LP2 826B9560, paired by shape 0.85; no sigmatch lead
+824D2080  83142008  D3DBaseTexture_GetLevelCount: sigmatch both; checked by hand
+8263E960  83140678  D3DArrayTexture_GetArraySize: by hand
+824D06E8  83140688  D3DArrayTexture_UnlockRect: LP2 826B8870, paired by shape 1.00; sigmatch both agrees
+824DB8B8  831466D0  D3DConstantBuffer_Unlock: LP2 826BACA8, paired by shape 1.00; sigmatch lp2 agrees
+824D2090  83142018  D3DTexture_GetSurfaceLevel: LP2 826BA1E0, paired by shape 1.00; sigmatch lp2 agrees
+824D2160  831420F8  D3DCubeTexture_GetCubeMapSurface: by hand
+824D2228  831421D8  D3DVolumeTexture_GetVolumeLevel: by hand
+824DB698  83146498  D3DDevice_CreateVertexBuffer: LP2 826BAB20, paired by shape 1.00; sigmatch both agrees
+824DB7C0  83146620  D3DDevice_CreateIndexBuffer: LP2 826BABF8, paired by shape 1.00; sigmatch both agrees
+824D22D8  83142290  D3DDevice_CreateTexture: LP2 826BA2E8, paired by shape 1.00; sigmatch both agrees
+824D1B18  83141AA0  D3D_SetTextureHeader: LP2 826B9C60, paired by callee_of_826BE418 1.00; sigmatch both agrees
+824D09C8  831408F8  D3D_FindTextureSize: LP2 826B8AC8, paired by shape 0.90; sigmatch lp3 agrees
+824D0820  83140750  D3D_GetMaxMipLevels: LP2 826B8920, paired by shape 1.00; sigmatch both agrees
+824D0650  83140540  D3D_GetTextureDimensions: LP2 826B8738, paired by shape 1.00; sigmatch both agrees
+8263DCA8  831405D8  D3D_GetGpuTextureDimensions: LP2 826B87D0, paired by shape 1.00; sigmatch both agrees
+824D0788  831406B8  D3D_BlockSizeOfGpuFormat: LP2 826B8888, paired by shape 1.00; sigmatch both agrees
+824D08A8  831407D8  D3D_AlignTextureDimensions: LP2 826B89A8, paired by shape 1.00; sigmatch both agrees
+824D0D38  83140C78  D3D_GetMipTailLevelOffsetCoords: LP2 826B8E38, paired by shape 1.00; sigmatch both agrees
+#
+# Not found or not linked (listed, not guessed)
+82BC8078  -         D3D_IsFusion: not found (no candidate in the D3D range)
+8255A200  -         D3D_CDevice_BeginRingManual: not found (LP2 neither)
+82640818  -         D3DDevice_BeginCommandBuffer: not proved; 8314E8B0 (342 insns, game caller 82775F40, BlockOnFence, memset, SetSurfaceClip 8313CED8) is a candidate only
+82640DE8  -         D3DDevice_EndCommandBuffer: not found
+821F1A78  -         D3DDevice_RunCommandBuffer: not found
+824DA9C0  -         D3DDevice_DrawIndexedTessellatedVertices: not proved; candidates 8314F970 (264 insns, caller 827233D8) and 8314FD90 (408, caller 82776020)
+824D9758  -         D3DDevice_DrawVerticesUP: not linked (BeginVertices' only caller is the game; LP3's DrawVerticesUP calls BeginVertices)
+8263F2B8  -         D3DDevice_DrawIndexedVerticesUP: not linked
+82246798  -         D3DDevice_BeginTiling: not linked (no caller of SetViewport+ClearF+Resolve in LP2 826B1F58's shape; ClearF 8314DDA8 called only by Clear)
+821E17C0  -         D3DDevice_EndTiling: not linked (Resolve has 3 callers: game 82776818, Present, blit 83159768)
+824EFBC8  -         D3DDevice_BeginTiling raw (LP2 826B1F58): not linked
+824F0150  -         D3DDevice_EndTiling raw (LP2 826B25B8): not linked
+82237FE8  -         D3DDevice_BeginExport: not found
+82237D80  -         D3DDevice_EndExport: not found
+8263FBD0  -         D3DVertexShader_Bind: not found (LP3 823E73D0, flags form)
+824A3D40  -         D3DDevice_SetTexture_Inline: Katamari's inlined copy in its own game code, does not apply
+826411C0  -         D3DDevice_SetCommandBufferPredication: not found
+824DE3C0  -         D3D_ResetAllState: left in the guest (as LP2): candidate 8314DFA0 writes ~20 device defaults besides the 5 pending words; native::ResetAllState only sets the pending words
+82634B90  -         D3D_InvalidateConstants: candidate 83142E10 (dev, r4: EVENT_WRITE, r4==1 -> packet 1480) has another form than Katamari's; base keeps it unhooked
+82244B18  -         D3DDevice_GetViewport: not found (no small D3D function copies device fields > 10000 to r4)
+826370E8  -         D3DDevice_SetClipPlane: not found
+82637138  -         D3DDevice_SetVertexFetchConstant: not found (8313F9E8, one game caller, unidentified)

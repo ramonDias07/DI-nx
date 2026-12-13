@@ -1,0 +1,2 @@
+# di-nx: the bulk localized copies (tools/localize_native.py --bulk). Empty until this game has a profile.
+# A line is "<address> [options] <what>".
