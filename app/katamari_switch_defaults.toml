@@ -104,7 +104,7 @@ banjo_gpu_rect_split = true
 banjo_gpu_proof_depth_only = true
 banjo_gpu_edram4_split_tiles = true
 banjo_renut_textures_reserve_mb = 384
-banjo_renut_stream_cache_mb = 128
+banjo_renut_stream_cache_mb = 384
 banjo_cpu_native_bulk = true
 banjo_hot_guard_calls = 0
 banjo_hot_guard_period = 0
@@ -169,9 +169,9 @@ banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2
 banjo_renut_render_height_handheld = 720
-banjo_renut_render_height_docked = 1080
+banjo_renut_render_height_docked = 720
 banjo_renut_display_height_docked = 1080
-banjo_renut_upscale_filter = 0
+banjo_renut_upscale_filter = 4
 banjo_renut_host_mips = false
 banjo_deko3d_async_variants = true
 banjo_renut_stall_present = false
@@ -187,14 +187,17 @@ renut_gpu_profile = 0.0
 banjo_renut_diag_resolve_trace = false
 banjo_renut_diag_gpu_shaders = false
 target_refreshRate = -1
-banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = true
+banjo_renut_dynamic_resolution_docked = true
 banjo_renut_dynamic_handheld_low = 540
 banjo_renut_dynamic_handheld_high = 720
-banjo_renut_dynamic_docked_low = 720
-banjo_renut_dynamic_docked_high = 1080
-banjo_renut_dynamic_steps = 4
-banjo_renut_dynamic_gpu_ms = 34.5
-banjo_renut_dynamic_up_s = 1.0
+banjo_renut_dynamic_docked_low = 540
+banjo_renut_dynamic_docked_high = 720
+banjo_renut_dynamic_steps = 3
+banjo_renut_dynamic_gpu_ms = 32.0
+sasrt_dynamic_lines_handheld = 45
+sasrt_dynamic_lines_docked = 45
+banjo_renut_dynamic_up_s = 3.0
 banjo_system_core = 1
 banjo_system_core_compiles = false
 banjo_system_core_uam = false  # port 254: compiles on core 2 (the user, 2026-11-22)
@@ -212,3 +215,81 @@ banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
 banjo_xma_frame_cache = false
+# di-nx (2026-12-14, t20): every controller is player 1 (a wireless pad in handheld mode was player 2 and the game
+# hid the saves; DI has no split screen: its co-op is online only)
+input_single_player = true
+# di-nx (2026-12-14, t20): banjo_renut_smaa_after_ps held Nuts & Bolts' composite, so no DI frame counted as gameplay
+# and the render height never applied (logs t1-t18: "SMAA ...: 0 frames", 3D at 720). Until DI's own composite PS is
+# listed (draw log of t19/t20), every frame draws at the render height (menus too) and SMAA stays off.
+banjo_renut_smaa_after_ps = ""
+asura_renut_scale_without_composite_list = true
+sasrt_gpu_tiled_cache = true
+
+# di-nx (2026-12-15, t30): on in the user's tests since t19/t20 with no crash or image fault; now in the NRO, not only
+# in the SD toml. Shader compiles get 40% of the background core; kernel/threading/audio fast paths; 24-bit depth
+# stored as float depth (WWE2K14: -2 ms GPU).
+banjo_deko3d_background_compile_share = 40
+banjo_renut_core_layout = true
+thread_mutant_acquire_fast = true
+kernel_critsec_direct_futex = true
+kernel_handle_lookup_striped = true
+audio_xma_kick_without_lock = true
+audio_switch_pump_pairs = true
+banjo_deko3d_float_depth_unorm24 = true
+
+# User configuration (release 19/12)
+frame_cap = "30"
+user_language = 1
+input_xbox_layout = false
+input_joycon_sideways = true
+input_joycon_sideways_stick = true
+input_rumble_strength = 25
+di_gpu_boost_mhz = 614
+di_show_fps = true
+di_display_height_handheld = 720
+banjo_renut_upscale_sharpness = 100
+di_cpu_boost_mhz = 1428
+switch_perf_count_calls = false
+sasrt_gpu_skip_inert_draws = false
+di_motion_blur = "Off"
+di_view_distance = "Original"
+banjo_deko3d_uam_pressure = true
+di_shadows = "Reduced"
+di_object_shadows = "Off"
+di_shader_notice = true
+
+[input_p1]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""
+
+[input_p2]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""

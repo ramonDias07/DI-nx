@@ -713,6 +713,9 @@ void (*Deko3DCompileThreadPlacer())();
 int Deko3DCompilePriority();
 int Deko3DBackgroundCompileShare();  // banjo_deko3d_background_compile_share (2026-10-23)
 bool Deko3DCompileWaitBoostOn();  // banjo_deko3d_compile_wait_boost (2026-10-23)
+int Deko3DHoldCompileThreads();  // di-nx t52: di_shader_threads_hold
+int Deko3DGameCompileThreads();  // di-nx t52: di_shader_threads_game
+bool Deko3DGameFastCompiles();    // di-nx t52: di_shader_game_fast
 bool Deko3DFastFirstCompileOn();  // banjo_deko3d_fast_first_compile (port 56, from mk9-nx)
 bool Deko3DAsyncCacheReadsOn();  // banjo_deko3d_async_cache_reads (2026-10-23)
 void CountDrawnResolve();
@@ -721,8 +724,17 @@ void CountSmaa();  // banjo_renut_smaa: a frame done
 // upscale's filter (0 bilinear, 1 bicubic), and a composite scaled up for the HUD (or drawn at the display's size).
 int32_t RenderHeightHandheld();
 int32_t RenderHeightDocked();
+// di-nx (2026-12-14, menu standard from XMOW): DisplayHeight* are the HUD's height (720 or 1080); OutputHeight* the
+// swapchain's (the menu's OUTPUT list checked, the experimental 1440 docked / 1080 handheld refused after a failure).
 int32_t DisplayHeightDocked();
-int UpscaleFilter();
+int32_t DisplayHeightHandheld();
+int32_t OutputHeightDocked();
+int32_t OutputHeightHandheld();
+// di-nx (2026-12-14): the swapchain size asked (surfaces.cpp) and whether plume made it (present.cpp RebuildSwapChain).
+void NoteOutputRequested(bool docked, int32_t height);
+void NoteOutputResult(bool made);
+int UpscaleFilter();  // 0 bilinear, 1 bicubic, 2 CAS, 3 FSR1, 4 nearest (di-nx 2026-12-14)
+int UpscaleSharpness();  // di-nx (2026-12-14): CAS sharpness 0..100
 bool HostMipsOn();  // banjo_renut_host_mips (read at start)
 void CountUiUpscale(bool scaled);
 // A UI depth target filled (true), or a draw that kept a depth target smaller than its colour target (false).

@@ -1073,6 +1073,25 @@ static void RouteRecording(uint64_t& held, HidAnalogStickState& left, HidAnalogS
   }
 }
 
+// di-nx (t52, from lp2-nx 2026-12-07 t36): a press seen while the game thread is held (render_thread.cpp ShaderHold) is
+// given to the game for a short time after the hold, so the game sees it as a press (down, then up). Any thread.
+std::atomic<uint64_t> g_latch_buttons{0};
+std::atomic<int64_t> g_latch_until_ns{0};
+void LatchButtons(uint64_t hid_buttons, uint32_t ms) {
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  g_latch_buttons.store(hid_buttons, std::memory_order_relaxed);
+  g_latch_until_ns.store(now + int64_t(ms) * 1000000, std::memory_order_release);
+}
+static uint64_t LatchedButtons() {
+  const int64_t until = g_latch_until_ns.load(std::memory_order_acquire);
+  if (until == 0)
+    return 0;
+  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  return now < until ? g_latch_buttons.load(std::memory_order_relaxed) : 0;
+}
+
 void SwitchInputDriver::Poll(size_t index) {
   Slot& slot = *slots_[index];
   padUpdate(&slot.pad);
@@ -1123,7 +1142,7 @@ void SwitchInputDriver::Poll(size_t index) {
     return;
   }
 
-  uint64_t held = padGetButtons(&slot.pad);
+  uint64_t held = padGetButtons(&slot.pad) | LatchedButtons();  // di-nx t52 (lp2-nx t36): a press made during a shader hold
   HidAnalogStickState left = padGetStickPos(&slot.pad, 0);
   HidAnalogStickState right = padGetStickPos(&slot.pad, 1);
   // A single Joy-Con held sideways (input_joycon_sideways): its presses as a two-handed controller's, and its one

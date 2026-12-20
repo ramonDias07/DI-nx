@@ -1528,6 +1528,41 @@ BANJO_RENUT_HOOK(sub_8314C4C8, D3DDevice_Swap_hook);  // D3DDevice_Swap  // kata
 BANJO_RENUT_UNHOOKED_HOOK(sub_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // katamari-nx: not hooked (D3DDevice_BeginCommandBuffer: no clear counterpart (sig 0.27); census first)  // di-nx: not hooked (D3DDevice_BeginCommandBuffer: not proved; 8314E8B0 (342 insns, game caller 82775F40, BlockOnFence, memset, SetSurfaceClip 8313CED8) is a candidate only)
 BANJO_RENUT_UNHOOKED_HOOK(sub_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // katamari-nx: not hooked (D3DDevice_EndCommandBuffer: no clear counterpart (sig 0.49/0.48))  // di-nx: not hooked (D3DDevice_EndCommandBuffer: not found)
 BANJO_RENUT_UNHOOKED_HOOK(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // katamari-nx: not hooked (D3DDevice_RunCommandBuffer: no clear counterpart (sig 0.50/0.48))  // di-nx: not hooked (D3DDevice_RunCommandBuffer: not found)
+
+// di-nx (2026-12-13, test 12: terrain missing; tests 9-10: crash "read of guest 0x00200000"): Dead Island records
+// command buffers (type 9) and runs them. Proved in the code: sub_8314E8B0 stores the buffer at device+13792
+// (CommandBuffer) = D3DDevice_BeginCommandBuffer; sub_8314F970 reads it and tests buffer flag 0x8000 =
+// EndCommandBuffer; sub_8314FD90(device, buffer, predication) reads device+13792 and walks the buffer's segment list
+// (+0x74) = RunCommandBuffer. With +13792 set, the hooked draws record on the host (RecordDraw) and the hooked
+// KickOffSegment only rewinds, so the guest list stays empty: the original Run read from guest 0 (crash) and, with the
+// test 11 guard skipping it, the recorded draws (terrain) were never drawn. Now the host recording is started at Begin
+// and the host replays it at Run, as Renut's own hooks do. This game's Begin takes pPersistTags (7 arguments, not
+// TU3's 6), so the game's Begin and End run and only the host side is added.
+BANJO_RENUT_HOOK_RAW(sub_8314E8B0) {  // D3DDevice_BeginCommandBuffer
+  const u32 device_va = ctx.r3.u32;
+  const u32 command_buffer = ctx.r4.u32;
+  FlushDeferredVertices(device_va);
+  __imp__sub_8314E8B0(ctx, base);
+  if (command_buffer && IsRecordingCommandBuffer(device_va))
+    BeginRecording(device_va, command_buffer);
+}
+BANJO_RENUT_HOOK_RAW(sub_8314F970) {  // D3DDevice_EndCommandBuffer
+  FlushDeferredVertices(ctx.r3.u32);
+  __imp__sub_8314F970(ctx, base);
+}
+BANJO_RENUT_HOOK_RAW(sub_8314FD90) {  // D3DDevice_RunCommandBuffer
+  const u32 command_buffer = ctx.r4.u32;
+  const auto *word0 = GuestPtr<const be_u32>(command_buffer);
+  if (word0 && (u32(*word0) & 0xF) == u32(d3d::ResourceType::AsyncCommandBufferCall)) {
+    static std::atomic<uint32_t> async_logged{0};
+    if (async_logged.fetch_add(1, std::memory_order_relaxed) < 4)
+      RGPU_INFO("RunCommandBuffer: AsyncCommandBufferCall {:08X} on device {:08X}: the game's own path", command_buffer,
+                ctx.r3.u32);
+    __imp__sub_8314FD90(ctx, base);
+    return;
+  }
+  D3DDevice_RunCommandBuffer_hook(ctx.r3.u32, command_buffer, ctx.r5.u32);
+}
 BANJO_RENUT_HOOK(sub_8314A3E8, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32  // di-nx: Katamari sub_824DFC48, D3D_CDevice_BlockOnFence: LP2 826AE720, paired by shape 1.00; no sigmatch lead
 BANJO_RENUT_HOOK(sub_83142898, CBlocker_Check_hook);  // D3D_CBlocker_Check  // katamari-nx: N&B sub_82634740, D3D_CBlocker_Check: sig 0.66/0.26  // di-nx: Katamari sub_824D0290, D3D_CBlocker_Check: LP2 826B4E30, paired by shape 1.00; no sigmatch lead
 BANJO_RENUT_HOOK(sub_8314B6A8, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47  // di-nx: Katamari sub_824E03D0, D3DDevice_IsFencePending: LP2 826AF6A8, paired by callee_of_826B0558 1.00; sigmatch lp3 agrees

@@ -30,6 +30,11 @@
 // for tools/deko3d_variant_cache.py (the DKSH cache of the deko3d back end, compiled on the PC). Any back end: the
 // constants are the renderer's. Written next to the executable.
 // sasrt-nx (2026-11-08, the user's request: "replace fxaa with banjo's optimised SMAA").
+REXCVAR_DEFINE_BOOL(di_prebuild_warm, true, "DeadIsland/Graphics",
+                    "di-nx t55: build every listed pipeline from the cache from the start (title menu), not when a "
+                    "level makes its shaders");
+REXCVAR_DEFINE_BOOL(di_depth_write_needs_z, true, "DeadIsland/Graphics",
+                    "Depth write only while the depth test is on (RB_DEPTHCONTROL Z_ENABLE), as on Xenos/D3D9");
 REXCVAR_DEFINE_BOOL(sasrt_smaa_replaces_fxaa, true, "SASRT/Graphics",
                     "deko3d renderer, with banjo_renut_smaa on (NOT the game's picture: SMAA's anti-aliasing instead of "
                     "the game's FXAA): the game's FXAA pass (pixel shader 6C215354C35798B8, the 1152x544 image after the "
@@ -374,7 +379,8 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   const u32 dc = key.depth_control;
   if (key.depth_format != plume::RenderFormat::UNKNOWN) {
     desc.depthEnabled = dc & 2;
-    desc.depthWriteEnabled = dc & 4;
+    // di-nx (2026-12-15, t26 census): Xenos writes no depth while Z is off (dc 0x264: full-screen PS B3A64DC0).
+    desc.depthWriteEnabled = (dc & 4) && (!REXCVAR_GET(di_depth_write_needs_z) || (dc & 2));
     // banjo-nx (2026-10-18): a test that always passes and writes nothing has no effect; off, the GPU does not read the
     // depth target for it (full-screen passes over a bound depth target).
     if (desc.depthEnabled && !desc.depthWriteEnabled && ((dc >> 4) & 7) == 7)
@@ -913,6 +919,8 @@ struct Job {
   // banjo-nx (2026-10-31): a draw asked for it (SpecialisedPipeline; it draws with the generic pipeline meanwhile):
   // queued ahead of the list's jobs, and its variants are queued as a draw's (plume::Deko3DSetDrawVariants).
   bool for_draw = false;
+  // di-nx t55 (2026-12-19, prebuild warm): taken from the warm queue (built before the game made its shaders).
+  bool from_warm = false;
 };
 
 // banjo-nx (2026-10-28, the heap): the shared block for a layout, by its fields as the record has them.
@@ -1241,6 +1249,14 @@ struct Prebuild {
   std::vector<std::unique_ptr<Job>> jobs;
   std::unordered_map<uint64_t, std::vector<Job *>> by_hash;
   std::deque<Job *> queue;       // shaders all made; may have been claimed since
+  // di-nx t55 (2026-12-19, di_prebuild_warm): the listed jobs still waiting for their shaders, built from the cache
+  // after the queue (at the title menu, before the level asks for them). Not in PrebuildBacklog (the shader hold
+  // waits only for what the level asked for); paused while the hold runs (PrebuildWarmPause).
+  std::deque<Job *> warm;
+  u32 building_warm = 0;         // workers building a warm job
+  bool warm_paused = false;
+  size_t warm_total = 0;
+  std::chrono::steady_clock::time_point warm_start{};
   // The shaders the game has made, and the jobs waiting for each of the others.
   std::unordered_set<const ShaderCacheEntry *> loaded;
   std::unordered_map<const ShaderCacheEntry *, std::vector<Job *>> waiting;
@@ -1276,15 +1292,33 @@ void PrebuildWorker() {
 #endif
   std::unique_lock lock(g_prebuild.mutex);
   for (;;) {
-    g_prebuild.work.wait(lock, [] { return g_prebuild.stop || !g_prebuild.queue.empty(); });
+    g_prebuild.work.wait(lock, [] {
+      return g_prebuild.stop || !g_prebuild.queue.empty() || (!g_prebuild.warm.empty() && !g_prebuild.warm_paused);
+    });
     if (g_prebuild.stop)
       break;
-    Job &job = *g_prebuild.queue.front();
-    g_prebuild.queue.pop_front();
+    Job *picked = nullptr;
+    bool warm_pick = false;  // di-nx t55: the level's jobs first, then the warm ones
+    if (!g_prebuild.queue.empty()) {
+      picked = g_prebuild.queue.front();
+      g_prebuild.queue.pop_front();
+    } else {
+      picked = g_prebuild.warm.front();
+      g_prebuild.warm.pop_front();
+      warm_pick = true;
+      if (g_prebuild.warm.empty())
+        RGPU_INFO("[prebuild warm] queue emptied after {:.1f} s ({} listed jobs)",
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - g_prebuild.warm_start).count(),
+                  g_prebuild.warm_total);
+    }
+    Job &job = *picked;
     if (job.stage != Job::Stage::Pending)
       continue;  // the render thread claimed it (TakePrebuilt)
     job.stage = Job::Stage::Building;
     ++g_prebuild.building;
+    job.from_warm = warm_pick;
+    if (warm_pick)
+      ++g_prebuild.building_warm;
     PipelineInputs inputs;
     inputs.vertex_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.vertex_shader));
     inputs.pixel_shader = PrebuildShader(static_cast<const ShaderCacheEntry *>(job.key.pixel_shader));
@@ -1329,7 +1363,11 @@ void PrebuildWorker() {
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count();  // banjo-nx (2026-10-28)
     g_prebuild_epoch.fetch_add(1, std::memory_order_release);  // banjo-nx: g_spec_pending asks again
-    if (--g_prebuild.building == 0 && g_prebuild.queue.empty())
+    if (job.from_warm) {  // di-nx t55
+      --g_prebuild.building_warm;
+      job.from_warm = false;
+    }
+    if (--g_prebuild.building == 0 && g_prebuild.queue.empty() && g_prebuild.warm.empty())
       g_prebuild.shaders.clear();
     g_prebuild.done.notify_all();
   }
@@ -1841,7 +1879,20 @@ void StartPipelinePrebuild() {
     g_prebuild.by_hash[job->hash].push_back(job.get());
     QueueOrWait(*job);
   }
+  // di-nx t55 (2026-12-19): the jobs still waiting for their shaders are built from the cache from now on (the title
+  // menu), not when the level makes the shaders: the level's load then finds them built (t53: 1793 at once, a 4.6 s
+  // hold). Every level in the list; one never played is not in it (compiled as before).
+  if (REXCVAR_GET(di_prebuild_warm)) {
+    for (const auto &job : g_prebuild.jobs)
+      if (job->stage == Job::Stage::Pending && job->shaders_missing > 0)
+        g_prebuild.warm.push_back(job.get());
+    g_prebuild.warm_total = g_prebuild.warm.size();
+    g_prebuild.warm_start = std::chrono::steady_clock::now();
+    RGPU_INFO("[prebuild warm] {} of {} listed pipelines queued to build from the cache now (di_prebuild_warm)",
+              g_prebuild.warm.size(), g_prebuild.jobs.size());
+  }
   StartWorkersLocked();  // banjo-nx: shared with the specialised pipelines'
+  g_prebuild.work.notify_all();
 }
 
 void StopPipelinePrebuild() {
@@ -1939,6 +1990,26 @@ PipelineCounts PipelineCountsLocked() {
     counts.waiting += job->stage == Job::Stage::Pending && job->shaders_missing ? 1 : 0;
   }
   return counts;
+}
+
+// di-nx t52 (2026-12-18, copied from lp2-nx 2026-12-05, shader hold): the listed pipelines whose shaders the game has
+// made and that no worker or draw has taken yet (Pending ones in the queue), plus the ones being built. Any thread.
+int PrebuildBacklog() {
+  std::lock_guard lock(g_prebuild.mutex);
+  if (g_prebuild.stop)
+    return 0;
+  int n = int(g_prebuild.building - g_prebuild.building_warm);  // di-nx t55: not the warm ones
+  for (const Job *job : g_prebuild.queue)
+    n += job->stage == Job::Stage::Pending ? 1 : 0;
+  return n;
+}
+
+// di-nx t55 (2026-12-19): the warm queue waits while the shader hold runs (the hold builds only the level's jobs).
+void PrebuildWarmPause(bool paused) {
+  std::lock_guard lock(g_prebuild.mutex);
+  g_prebuild.warm_paused = paused;
+  if (!paused)
+    g_prebuild.work.notify_all();
 }
 
 // ssasr-nx (2026-11-25): ssasr_gpu_round_urgent's pipelines so far (the deko3d 10 s line).

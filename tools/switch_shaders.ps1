@@ -17,7 +17,7 @@
 param([switch]$NoCentroid, [switch]$Original)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$py = if ($env:PYTHON_EXE) { $env:PYTHON_EXE } else { "python" }  # di-nx: set PYTHON_EXE for a portable Python
+$py = "<local-path>"  # di-nx: nothing on C:
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"
 $common = Join-Path $root "app\thirdparty\reblue-XenosRecomp\XenosRecomp\shader_common.h"
 $dump = Join-Path $root "out\renut_shader_dump"
@@ -61,6 +61,10 @@ try {
         & $py tools\deko3d_shaders.py --spirv $spirv --out $work
     }
     if ($LASTEXITCODE -ne 0) { throw "deko3d_shaders.py failed" }
+    if (-not $env:DMC_GLSL_PWL_FAST) { $env:DMC_GLSL_PWL_FAST = "1" }  # di-nx (2026-12-15, t27): proven on the Switch, default on
+    if (-not $env:DI_GLSL_GAMMA_MINMAX) { $env:DI_GLSL_GAMMA_MINMAX = "1" }  # di-nx (2026-12-15, t31): exact gamma min/max (uam 50C3 677->643)
+    if (-not $env:DI_GLSL_SHADOW_NOINVARIANT) { $env:DI_GLSL_SHADOW_NOINVARIANT = "1" }  # di-nx (2026-12-16, for t33): 7 shadow-map VS without invariant (NOT bit-exact, ulp of shadow depth; EE28 309->254)
+    if (-not $env:DI_GLSL_SHADOW_NOINVARIANT2) { $env:DI_GLSL_SHADOW_NOINVARIANT2 = "1" }  # di-nx (2026-12-16, for t34): 6 more shadow-only VS without invariant (same reasoning; C741 260->209, A79E 250->214)
     & $py tools\deko3d_glsl_opt.py --in (Join-Path $work "glsl") --out (Join-Path $work "glsl_opt")
     if ($LASTEXITCODE -ne 0) { throw "deko3d_glsl_opt.py failed" }
     if ($Original) { return }  # pgr3-nx: nothing packaged

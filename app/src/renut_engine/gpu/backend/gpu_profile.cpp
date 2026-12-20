@@ -62,17 +62,27 @@ REXCVAR_DEFINE_DOUBLE(deadpool_frame_diag_at_s, 0.0, "Nuts&Bolts/Debug",
                       "logs/frame_diag_<time>.log (GPU time by pass and shader, deko3d counters and command trace, every "
                       "pass, clear, resolve and draw); 0 = never")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// di-nx t26: which draws/pixel shaders cost the main pass its time (gpu_profile.h, DrawCost).
+REXCVAR_DEFINE_DOUBLE(di_diag_ps_cost, 0.0, "Nuts&Bolts/Debug",
+                      "di-nx t26 diagnostic: seconds after the first frame at which ONE frame gets a GPU timestamp and "
+                      "the pixel shader invocations counter before every draw; the log then lists \"[pscost]\" lines: "
+                      "GPU ms, draws and M pixels shaded by pixel shader, vertex shader and target (top 40). 0 = off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu::gpu_profile {
 
 bool g_recording_timed = false;
+bool g_recording_ps_cost = false;  // di-nx t26
 std::atomic<bool> g_frame_diag_recording{false};
 
 namespace {
 
 // Timestamps one frame may write; past them its work stays with the last
 // kind marked.
-constexpr uint32_t kMaxMarks = 2048;  // the base's: a diagnostic frame past it counts the marks it dropped
+// di-nx t26: 6144 (the base's 2048): di_diag_ps_cost's frame has a mark at every draw (~2000 draws a frame, plus the
+// passes' own marks). deko3d has no limit of its own: a pool is a memory block of 16 bytes an entry (timestamps 96 KB,
+// pixel counter 96 KB, Zcull 384 KB a slot), and a mark is a few words of commands.
+constexpr uint32_t kMaxMarks = 6144;  // a diagnostic frame past it counts the marks it dropped
 constexpr uint32_t kEndOfList = 0;  // a list's last timestamp: no span follows
 constexpr uint32_t kOther = 1;      // a list's start, before any kind is marked
 
@@ -85,6 +95,7 @@ struct Slot {
   bool active = false;           // ... and is timed (regular profile and/or diag capture)
   bool regular_profile = false;  // renut_gpu_profile > 0.0
   bool diag_capture = false;     // one-shot Capture Frame Diag
+  bool ps_cost = false;          // di-nx t26: di_diag_ps_cost's one frame (a mark at every draw)
   bool ab_off = false;  // ssasr-nx (2026-12-01): recorded in an A/B target's off half (the profile by half)
   int ab_target = 0;    // ... and which target's
   uint32_t count = 0;
@@ -142,6 +153,10 @@ std::vector<std::string> g_diag_events;
 std::vector<uint64_t> g_diag_label_draws;
 std::string g_diag_deko3d_trace;
 bool g_diag_prev_deko_trace = false;
+
+// di-nx t26 (di_diag_ps_cost): the captured frame's draws, by the mark written before each (empty until it fires).
+std::vector<DrawCost> g_ps_draws;
+uint32_t g_ps_draw_label = UINT32_MAX;  // the label of a draw's mark ("pscost: draw"), set when it fires
 
 #if defined(PLUME_DEKO3D)
 struct DekoStatsSnap {
@@ -469,6 +484,85 @@ void Report(double interval) {
   g_frames = 0;
 }
 
+// di-nx t26 (di_diag_ps_cost): the captured frame's spans, a draw's (its mark to the next mark: the draw and whatever
+// the GPU still did of it there) by pixel shader, vertex shader and target; the other marks' spans by their label.
+void ReportPsCost(const Slot &slot, const uint64_t *ns, uint32_t marks_used, uint32_t marks_dropped) {
+  const volatile uint64_t *f = nullptr;
+#if defined(PLUME_DEKO3D)
+  if (slot.frag_pool)
+    f = plume::Deko3DQueryPoolWords(slot.frag_pool.get());
+#endif
+  struct Row {
+    std::string name;
+    DrawCost first;        // the first draw's state (blend, depth, mask)
+    bool state_varies = false;
+    uint64_t draws = 0, ns = 0, frags = 0;
+  };
+  std::vector<Row> rows;
+  std::unordered_map<std::string, size_t> by_key;
+  uint64_t total_ns = 0, draw_ns = 0, total_frags = 0, draws = 0;
+  for (uint32_t i = 0; i + 1 < marks_used; ++i) {
+    if (slot.labels[i] == kEndOfList || slot.lists[i] != slot.lists[i + 1] || ns[i + 1] < ns[i])
+      continue;
+    const uint64_t span = ns[i + 1] - ns[i];
+    uint64_t frag = 0;
+    if (f) {
+      const uint64_t a = f[i * 2], b = f[(i + 1) * 2];
+      frag = b >= a ? b - a : 0;
+    }
+    const bool is_draw = slot.labels[i] == g_ps_draw_label && i < g_ps_draws.size();
+    std::string key;
+    if (is_draw) {
+      const DrawCost &d = g_ps_draws[i];
+      key = fmt::format("PS {:016X} VS {:016X} {}x{} {}{}", d.ps, d.vs, d.width, d.height,
+                        d.color_count ? (d.depth ? "color+depth" : "color") : "depth",
+                        d.color_count > 1 ? fmt::format(" x{}", d.color_count) : std::string());
+      draw_ns += span;
+      ++draws;
+    } else {
+      key = fmt::format("(not a draw) {}", Name(slot.labels[i]));
+    }
+    total_ns += span;
+    total_frags += frag;
+    auto [it, added] = by_key.try_emplace(key, rows.size());
+    if (added) {
+      rows.push_back({key, is_draw ? g_ps_draws[i] : DrawCost{}, false, 0, 0, 0});
+    }
+    Row &r = rows[it->second];
+    if (is_draw) {
+      const DrawCost &d = g_ps_draws[i];
+      ++r.draws;
+      if (d.blend != r.first.blend || d.depth_control != r.first.depth_control || d.color_mask != r.first.color_mask)
+        r.state_varies = true;
+    }
+    r.ns += span;
+    r.frags += frag;
+  }
+  std::sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.ns > b.ns; });
+  REXLOG_INFO("[pscost] frame: GPU {:.3f} ms ({:.3f} ms in {} draws), {:.3f} M pixels shaded{}, marks {}/{} (dropped {})",
+              double(total_ns) / 1e6, double(draw_ns) / 1e6, draws, double(total_frags) / 1e6,
+              f ? "" : " (no counter: not deko3d)", marks_used, kMaxMarks, marks_dropped);
+  REXLOG_INFO("[pscost]   rank      ms  draws  Mpix  pix/draw  key  | first draw: blend / depth (RB_DEPTHCONTROL: "
+              "z test, z write, func) / colour mask");
+  for (size_t i = 0; i < rows.size() && i < 40; ++i) {
+    const Row &r = rows[i];
+    std::string state;
+    if (r.draws) {
+      const DrawCost &d = r.first;
+      // RB_BLENDCONTROL ONE / ZERO / ADD for colour and alpha: no blending (as ShaderProfileLabel).
+      const bool blended = d.color_count && (d.blend & 0x1FFF1FFF) != 0x00010001;
+      static const char *const kFunc[8] = {"never", "less", "equal", "lequal", "greater", "notequal", "gequal", "always"};
+      state = fmt::format(" | {} {:08X} / dc {:08X} (z {} {} {}{}) / mask {:X}{}", blended ? "blended" : "opaque",
+                          d.blend, d.depth_control, (d.depth_control & 2u) ? "test" : "off",
+                          (d.depth_control & 4u) ? "write" : "nowrite", kFunc[(d.depth_control >> 4) & 7u],
+                          (d.depth_control & 1u) ? " stencil" : "", d.color_mask,
+                          r.state_varies ? " (state varies)" : "");
+    }
+    REXLOG_INFO("[pscost] {:3} {:8.3f} {:5} {:6.3f} {:8.0f}  {}{}", i + 1, double(r.ns) / 1e6, r.draws,
+                double(r.frags) / 1e6, r.draws ? double(r.frags) / double(r.draws) : 0.0, r.name, state);
+  }
+}
+
 } // namespace
 
 uint32_t Label(std::string_view name) {
@@ -537,6 +631,20 @@ void Mark(VideoState &s, uint32_t label) {
   Write(s, slot, label);
 }
 
+// di-nx t26 (di_diag_ps_cost): a mark before every draw of the captured frame, the same label each time (no dedupe).
+void MarkDraw(VideoState &s, const DrawCost &d) {
+  Slot &slot = g_slots[s.frame];
+  if (!slot.ps_cost || !slot.active || !s.command_list)
+    return;
+  if (slot.count + 2 >= kMaxMarks) {
+    ++slot.dropped_marks;
+    return;
+  }
+  if (slot.count < g_ps_draws.size())
+    g_ps_draws[slot.count] = d;
+  Write(s, slot, g_ps_draw_label);
+}
+
 void BeginList(VideoState &s) {
   Slot &slot = g_slots[s.frame];
   if (!slot.open) {
@@ -594,17 +702,38 @@ void BeginList(VideoState &s) {
       g_frame_diag_recording.store(true, std::memory_order_release);
     }
 
-    slot.active = (slot.regular_profile || slot.diag_capture) && s.device->getCapabilities().queryPools;
+    // di-nx t26 (di_diag_ps_cost): one frame, that many seconds after the first list, not one the frame diag takes;
+    // the regular profile leaves that frame out (its marks are the draws', under one label).
+    slot.ps_cost = false;
+    static const double ps_cost_at_s = REXCVAR_GET(di_diag_ps_cost);
+    if (ps_cost_at_s > 0.0 && !slot.diag_capture && s.device->getCapabilities().queryPools) [[unlikely]] {
+      static const auto ps_first = std::chrono::steady_clock::now();
+      static bool ps_fired = false;
+      if (!ps_fired &&
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - ps_first).count() >= ps_cost_at_s) {
+        ps_fired = true;
+        slot.ps_cost = true;
+        slot.regular_profile = false;
+        g_ps_draw_label = Label("pscost: draw");
+        g_ps_draws.assign(kMaxMarks, DrawCost{});
+        REXLOG_INFO("[pscost] capturing one frame (a timestamp and the pixel counter before every draw)");
+      }
+    }
+    slot.active = (slot.regular_profile || slot.diag_capture || slot.ps_cost) && s.device->getCapabilities().queryPools;
     if (slot.active && !slot.pool) {
       slot.pool = s.device->createQueryPool(kMaxMarks);
       slot.active = slot.pool != nullptr;
-      if (slot.active && CountersOn()) {  // vivapinata-nx (2026-11-12, renut_gpu_profile_counters)
-        slot.frag_pool = s.device->createQueryPool(kMaxMarks);
-        slot.zcull_pool = s.device->createQueryPool(kMaxMarks * 4);
-        if (!slot.frag_pool || !slot.zcull_pool)
-          slot.frag_pool.reset(), slot.zcull_pool.reset();
-      }
     }
+    // di-nx t26: the pixel counter pools for the renut_gpu_profile_counters run, or now for di_diag_ps_cost's frame.
+#if defined(PLUME_DEKO3D)
+    if (slot.active && !slot.frag_pool && (CountersOn() || (slot.ps_cost && IsDeko3D()))) {
+      // vivapinata-nx (2026-11-12, renut_gpu_profile_counters)
+      slot.frag_pool = s.device->createQueryPool(kMaxMarks);
+      slot.zcull_pool = s.device->createQueryPool(kMaxMarks * 4);
+      if (!slot.frag_pool || !slot.zcull_pool)
+        slot.frag_pool.reset(), slot.zcull_pool.reset();
+    }
+#endif
     if (!slot.active)
       slot.regular_profile = false;  // no pool: no draws counted, as the base's CountDraw (it read slot.active)
     // Vulkan queries are reset before they are written again.
@@ -612,6 +741,7 @@ void BeginList(VideoState &s) {
       s.command_list->resetQueryPool(slot.pool.get(), 0, kMaxMarks);
   }
   g_recording_timed = slot.active;  // banjo-nx (2026-10-19, render-thread proposal 7)
+  g_recording_ps_cost = slot.active && slot.ps_cost;  // di-nx t26
   if (slot.active && slot.count + 2 < kMaxMarks)
     Write(s, slot, kOther);
 }
@@ -629,6 +759,8 @@ void EndList(VideoState &s, bool last_in_frame) {
         s.command_list->writeTimestamp(slot.pool.get(), i);
     }
   }
+  if (last_in_frame)
+    g_recording_ps_cost = false;  // di-nx t26
   if (last_in_frame && slot.diag_capture) {
     g_frame_diag_recording.store(false, std::memory_order_release);
 #if defined(PLUME_DEKO3D)
@@ -685,6 +817,7 @@ void Collect(VideoState &s, uint32_t index) {
   Slot &slot = g_slots[index];
   const bool regular = slot.regular_profile;
   const bool diag = slot.diag_capture;
+  const bool ps_cost = slot.ps_cost;  // di-nx t26
   const bool has_timestamps = slot.active && slot.count > 1;
   const uint32_t marks_used = slot.count;
   const uint32_t marks_dropped = slot.dropped_marks;
@@ -692,6 +825,7 @@ void Collect(VideoState &s, uint32_t index) {
   slot.active = false;
   slot.regular_profile = false;
   slot.diag_capture = false;
+  slot.ps_cost = false;
   slot.dropped_marks = 0;
   if (!has_timestamps && !diag)
     return;
@@ -700,6 +834,14 @@ void Collect(VideoState &s, uint32_t index) {
   if (has_timestamps) {
     slot.pool->queryResults(marks_used);  // banjo-nx: the written ones only, where the backend can
     ns = slot.pool->getResults();
+  }
+
+  if (ps_cost && ns) [[unlikely]] {  // di-nx t26 (di_diag_ps_cost): the one frame's table, then its memory back
+    ReportPsCost(slot, ns, marks_used, marks_dropped);
+    std::vector<DrawCost>().swap(g_ps_draws);
+    if (!CountersOn())
+      slot.frag_pool.reset(), slot.zcull_pool.reset();  // the regular profile's frames write no counters again
+    return;
   }
 
   if (regular && ns) {

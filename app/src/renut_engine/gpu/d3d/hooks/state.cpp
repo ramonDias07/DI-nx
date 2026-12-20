@@ -1180,3 +1180,10 @@ BANJO_RENUT_HOOK(sub_8313F368, GetSamplerStateHook<16>);  // D3DDevice_GetSample
 BANJO_RENUT_HOOK(sub_8313F3C0, GetSamplerStateHook<17>);  // D3DDevice_GetSamplerState_VGradientExpBias  // katamari-nx: N&B sub_82636D70, sampler state 17 getter (state tables, this game index 17)  // di-nx: Katamari sub_824DDE10, sampler state 17 GETTER (state table of the image)
 BANJO_RENUT_HOOK(sub_8313F418, GetSamplerStateHook<18>);  // D3DDevice_GetSamplerState_WhiteBorderColorW  // katamari-nx: N&B sub_82636DC8, sampler state 18 getter (state tables, this game index 18)  // di-nx: Katamari sub_824DDE68, sampler state 18 GETTER (state table of the image)
 BANJO_RENUT_HOOK(sub_8313F478, GetSamplerStateHook<19>);  // D3DDevice_GetSamplerState_PointBorderEnable  // katamari-nx: N&B sub_82636E28, sampler state 19 getter (state tables, this game index 19)  // di-nx: Katamari sub_824DDEC8, sampler state 19 GETTER (state table of the image)
+
+// di-nx (2026-12-13, test 14: dynamic lights gone for 1-2 frames, then back): the game's D3DQuery pair, found as td-nx
+// did (0xFFFFFEED = -275 written by Issue(END), compared by GetData); same layout as Blur's/TD's: type 9 at +4, issued
+// 0x40 at +20, fence +24, block pointers +28, count +148; Issue's r4 bit 2 BEGIN, bit 1 END. Without them the game's
+// GetData never saw an answer and the lights it tests by a query dropped out of some frames.
+RENUT_D3DQUERY_ISSUE_HOOK(sub_831443B0);    // D3DQuery_Issue(query, flags)
+RENUT_D3DQUERY_GETDATA_HOOK(sub_83144660);  // D3DQuery_GetData(query, data, size, flags)

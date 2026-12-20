@@ -4,9 +4,10 @@
 #include "uam_log.h"
 
 // SwitchWakerHD patches 3 and 4: the log callback and the fatal-error jump (see uam_log.h)
-static uam_log_fn s_log_fn;
-static void* s_log_user;
-jmp_buf* uam_fatal_jmp;
+// di-nx (t52, from lp2-nx t68): per uam thread (several compile at once)
+static __thread uam_log_fn s_log_fn;
+static __thread void* s_log_user;
+__thread jmp_buf* uam_fatal_jmp;
 
 void uam_set_log_callback(uam_log_fn fn, void* user)
 {

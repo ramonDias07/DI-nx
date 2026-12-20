@@ -32,7 +32,8 @@ REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_resolution, false, "Nuts&Bolts/Graphics"
                     "banjo_renut_dynamic_resolution_handheld / _docked (2026-11-22): set in a toml, it sets both of "
                     "them, unless the toml sets them too. Not set: they decide")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_resolution_handheld, false, "Nuts&Bolts/Graphics",
+// di-nx t53 (the user 18/12): on
+REXCVAR_DEFINE_BOOL(banjo_renut_dynamic_resolution_handheld, true, "Nuts&Bolts/Graphics",
                     "Dynamic resolution in handheld mode (not pixel-identical while it acts; off by default, the "
                     "user's choice of 2026-11-22): the 3D image between banjo_renut_dynamic_handheld_low and _high (in "
                     "place of banjo_renut_render_height_handheld, the fixed handheld resolution): lower while the "
@@ -52,17 +53,20 @@ REXCVAR_DEFINE_INT32(banjo_renut_dynamic_handheld_high, 720, "Nuts&Bolts/Graphic
                      "banjo_renut_dynamic_resolution_handheld: the handheld range's high height")
     .range(360, 1080)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_low, 972, "Nuts&Bolts/Graphics",
+// di-nx t53: 720 -> 630 -> 540 as handheld
+REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_low, 540, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_docked: the docked range's low height (972 = 1728x972 by default, "
                      "the user's choice of 2026-11-22; 720 before)")
     .range(360, 1080)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_high, 1080, "Nuts&Bolts/Graphics",
+// di-nx t53
+REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_high, 720, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution_docked: the docked range's high height (a multiple of 9; 1080 is the "
                      "docked display's own size, 900 before night_gpu5)")
     .range(360, 1080)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 4, "Nuts&Bolts/Graphics",
+// di-nx t53: one step between (630)
+REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 1, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution (night_gpu5, the user's request): heights between each range's low "
                      "and high, evenly spaced (multiples of 36: 576 612 648 684 handheld 540-720; 1008 1044 docked "
                      "972-1080); the "
@@ -74,12 +78,14 @@ REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 4, "Nuts&Bolts/Graphics",
 // quarter-size target's edge then rounds to the nearest pixel (RenderScale::Coord), half a pixel off at most.
 // vivapinata-nx (2026-11-12, the owner: 6 steps, then "Yes, port the grid"): 540-720 has room for only 4 heights on 36
 // lines; Viva's built-in settings take 18 handheld (app/vivapinata_switch_defaults.toml).
-REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_handheld, 36, "Nuts&Bolts/Graphics",
+// di-nx t53: 630 (36 gave 648)
+REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_handheld, 18, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution: the handheld steps are multiples of this many lines (9 to 72, a "
                      "multiple of 9; 36 banjo's; from sasrt-nx)")
     .range(9, 72)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_docked, 36, "Nuts&Bolts/Graphics",
+// di-nx t53
+REXCVAR_DEFINE_INT32(sasrt_dynamic_lines_docked, 18, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution: the docked steps are multiples of this many lines (9 to 72, a "
                      "multiple of 9; 36 banjo's; from sasrt-nx)")
     .range(9, 72)
@@ -89,7 +95,8 @@ REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_up_s, 1.0, "Nuts&Bolts/Graphics",
                       "since the last change) before it is taken again (0.1 to 600; 1 = quick, the user's choice)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-28): 34.5 (the user's choice; a decimal key since then), 40 before.
-REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_gpu_ms, 34.5, "Nuts&Bolts/Graphics",
+// di-nx t53: under the GPU boost's 99 % load (33.3 ms)
+REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_gpu_ms, 32.0, "Nuts&Bolts/Graphics",
                       "banjo_renut_dynamic_resolution: the GPU's time a frame (ms, a moving average) above which the low "
                       "height is taken (10 to 200)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);

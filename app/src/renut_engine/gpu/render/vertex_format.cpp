@@ -4,6 +4,11 @@
 #include "renut_engine/gpu/render/vertex_format.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <string>
+
+#include <fmt/format.h>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -154,14 +159,30 @@ plume::RenderFormat PassthroughFormat(const DeclType &type, const FormatInfo &in
   case k32_32_32_32_Float: return native ? F::R32G32B32A32_FLOAT : F::UNKNOWN;
   case k16_16_Float: return native ? F::R16G16_FLOAT : F::UNKNOWN;
   case k16_16_16_16_Float: return native ? F::R16G16B16A16_FLOAT : F::UNKNOWN;
+  // di-nx (2026-12-16, t38, di_vertex_gpu_formats): integer 16-bit components as the deko3d Sscaled/Uscaled attributes
+  // (plume::deko3dVertexInt16Scaled maps the SINT/UINT formats there): float(value), DecodeComponent's integer result.
   case k16_16:
-    if (!native || type.is_integer)
+    if (!native)
       return F::UNKNOWN;
+    if (type.is_integer)
+      return banjo::renut_gpu::VertexGpuFormatsOn() ? (type.is_signed ? F::R16G16_SINT : F::R16G16_UINT) : F::UNKNOWN;
     return type.is_signed ? F::R16G16_SNORM : F::R16G16_UNORM;
   case k16_16_16_16:
-    if (!native || type.is_integer)
+    if (!native)
       return F::UNKNOWN;
+    if (type.is_integer)
+      return banjo::renut_gpu::VertexGpuFormatsOn() ? (type.is_signed ? F::R16G16B16A16_SINT : F::R16G16B16A16_UINT)
+                                                    : F::UNKNOWN;
     return type.is_signed ? F::R16G16B16A16_SNORM : F::R16G16B16A16_UNORM;
+  // di-nx (2026-12-16, t38/t39): normalised 2_10_10_10 (x in the swapped word's low bits) as deko3d's 10_10_10_2,
+  // unsigned (t38) and signed (t39: the census's remaining CPU expansion, ~12 M vertices per 10 s in the t38 test).
+  case k2_10_10_10:
+    if (!native || !banjo::renut_gpu::VertexGpuFormatsOn())
+      return F::UNKNOWN;
+    // t42: integer (the t41 census: up to 2,6 M signed integer native elements per 10 s still expanded on the CPU).
+    if (type.is_integer)
+      return type.is_signed ? F::R10G10B10A2_SINT : F::R10G10B10A2_UINT;
+    return type.is_signed ? F::R10G10B10A2_SNORM : F::R10G10B10A2_UNORM;
   case k8_8_8_8:
     if (type.is_integer)
       return F::UNKNOWN;
@@ -607,7 +628,21 @@ HostVertexLayout BuildHostVertexLayout(const GuestVertexElement *elements, u32 c
     host.host_format = PassthroughFormat(copy_type, info);
     if (host.host_format == plume::RenderFormat::UNKNOWN)
       host.swap_halves = false;
-    if (host.host_format != plume::RenderFormat::UNKNOWN) {
+    // di-nx (2026-12-16, t41): the t39/t40 census's remaining CPU expansion is a normalised 2_10_10_10 bound with the
+    // swizzle x y z 1 (1,4-2,6 M elements per 10 s): the words as the native format with the two w bits made 1.0
+    // (signed: 01 = +1; unsigned: 11 = 1) read the same x y z and the constant w the swizzle asks for.
+    bool set_w1 = false;
+    if (host.host_format == plume::RenderFormat::UNKNOWN && copy_type.format == k2_10_10_10 && !copy_type.is_integer &&
+        copy_type.swizzle[0] == 0 && copy_type.swizzle[1] == 1 && copy_type.swizzle[2] == 2 && copy_type.swizzle[3] == 5 &&
+        banjo::renut_gpu::VertexGpuFormatsOn()) {
+      host.host_format = copy_type.is_signed ? plume::RenderFormat::R10G10B10A2_SNORM : plume::RenderFormat::R10G10B10A2_UNORM;
+      set_w1 = true;
+    }
+    if (set_w1) {
+      host.conversion = ElementConversion::Copy32SetW1;
+      host.host_size = 4;
+      host.components = 4;
+    } else if (host.host_format != plume::RenderFormat::UNKNOWN) {
       // vivapinata-nx (2026-11-03, distant creatures dark): see FiniteWords.
       host.conversion = banjo::renut_gpu::VertexFiniteOn() && copy_type.format == k32_Float ? ElementConversion::Copy32Finite
                                                                                           : ElementConversion::Copy32;
@@ -846,6 +881,39 @@ bool ElementAllFinite(const u8 *src, u32 src_stride, u32 count, u32 endian) {
   return !found;
 }
 
+// di-nx (2026-12-16, t38, di_diag_vertex_census): the vertices still expanded on the CPU, by format, mode (bit 0 signed,
+// bit 1 integer) and whether the swizzle is the native one, logged every 10 s.
+std::atomic<uint64_t> g_vertex_census[64][4][2];
+std::atomic<int64_t> g_vertex_census_next{0};
+// t39: the last swizzle seen per format among the swizzled ones (x y z w digits; 4 = 0, 5 = 1), to see whether they could
+// be fetched natively too.
+std::atomic<uint32_t> g_vertex_census_swz[64];
+void VertexCensusNote(const HostVertexElement &e, u32 count) {
+  FormatInfo info{};
+  const bool native = GetFormatInfo(e.type.format, info) && IsNativeSwizzle(e.type, info.components);
+  g_vertex_census[e.type.format & 63][TableIndex(e.type)][native ? 1 : 0].fetch_add(count, std::memory_order_relaxed);
+  if (!native)
+    g_vertex_census_swz[e.type.format & 63].store(0x10000u | u32(e.type.swizzle[0]) << 12 | u32(e.type.swizzle[1]) << 8 |
+                                                      u32(e.type.swizzle[2]) << 4 | u32(e.type.swizzle[3]),
+                                                  std::memory_order_relaxed);
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+  int64_t next = g_vertex_census_next.load(std::memory_order_relaxed);
+  if (now < next || !g_vertex_census_next.compare_exchange_strong(next, now + 10000))
+    return;
+  if (!next)
+    return;  // the first call starts the clock
+  std::string line;
+  for (u32 f = 0; f < 64; ++f)
+    for (u32 m = 0; m < 4; ++m)
+      for (u32 n = 0; n < 2; ++n)
+        if (const uint64_t v = g_vertex_census[f][m][n].exchange(0, std::memory_order_relaxed))
+          line += n ? fmt::format(" fmt {} mode {} native {};", f, m, v)
+                    : fmt::format(" fmt {} mode {} swizzled {} (swizzle {:04x});", f, m, v,
+                                  g_vertex_census_swz[f].load(std::memory_order_relaxed) & 0xFFFFu);
+  RGPU_INFO("[di vertex census] vertices expanded on the CPU in 10 s:{}", line);
+}
+
 } // namespace
 
 void ConvertVertices(const HostVertexStream &stream, const u8 *guest, u32 guest_stride,
@@ -933,6 +1001,8 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
       const u8 *src = chunk_src + element.guest_offset;
       u8 *dst = chunk + element.host_offset;
       if (element.conversion == ElementConversion::ExpandFloat) {
+        if (banjo::renut_gpu::VertexCensusOn()) [[unlikely]]
+          VertexCensusNote(element, count);
         switch (endian & 3) {
         case 1:
           ExpandElement<1>(element, src, guest_stride, dst, host_stride, count);
@@ -953,6 +1023,15 @@ void ConvertVertices(const HostVertexElement *elements, u32 element_count, u32 h
                          element.swap_halves ? endian ^ kSwapHalves : endian);
         if (element.conversion == ElementConversion::Copy32Finite)  // vivapinata-nx (2026-11-03)
           FiniteWords(dst, host_stride, count);
+        else if (element.conversion == ElementConversion::Copy32SetW1) {  // di-nx (t41): w = 1.0
+          const u32 w1 = element.type.is_signed ? 0x40000000u : 0xC0000000u;
+          for (u32 v = 0; v < count; ++v) {
+            u32 word;
+            std::memcpy(&word, dst + size_t(v) * host_stride, 4);
+            word = (word & 0x3FFFFFFFu) | w1;
+            std::memcpy(dst + size_t(v) * host_stride, &word, 4);
+          }
+        }
       }
     }
     std::memcpy(host + size_t(first) * host_stride, chunk, size_t(count) * host_stride);

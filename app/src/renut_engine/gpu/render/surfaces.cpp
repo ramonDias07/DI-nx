@@ -33,6 +33,9 @@
 #include <rex/audio/xma/context.h>  // blur-nx 1.0.2 (issue #9): LimitXmaFrameCache (the governor)
 #if defined(PLUME_DEKO3D)
 #include <plume_deko3d.h>  // banjo-nx (2026-10-21, from sa2-nx 1.0.3.1): Deko3DSetSwapChainSize
+// di-nx (2026-12-14, menu standard from XMOW): the SDK's output size for its perf overlay (sdk/src/ui/switch_perf.cpp,
+// extern "C", no header); weak so a build without it links.
+extern "C" void RexSwitchPerfResolution(unsigned w, unsigned h) __attribute__((weak));
 #endif
 #if defined(__SWITCH__)
 #include <switch.h>
@@ -88,6 +91,10 @@ REXCVAR_DEFINE_BOOL(renut_color_info_epoch_bits, true, "Renut",
                     "the fast path's kept answers read) raises the surface epoch, not a new EDRAM base alone. false: "
                     "any change, as port 429")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+namespace di::clock {
+bool GpuActive();  // di-nx t53: app/src/di_clock_impl.h (the GPU boost is on)
+}
 
 namespace renut::gpu {
 namespace {
@@ -850,12 +857,24 @@ void LatchResolutionScaleLocked() {
     scale = (without_list || g_frames_without_composite < kMenuFrames) ? render_scale : display_scale;
 #if defined(PLUME_DEKO3D)
     // The swapchain at the display's size (from sa2-nx 1.0.3.1): the present scales the frame to it.
+    // di-nx (2026-12-13): the handheld output (di_display_height_handheld) sizes the swapchain only: 540 makes it
+    // 960x540, the HUD still at 720 (display) and the present scaling the frame down to it.
+    // di-nx (2026-12-14, menu standard from XMOW): any height of the OUTPUT list (OutputHeight*: 1440 / 1080 tried,
+    // the mode's own size if refused), the width height*16/9 rounded to even as XMOW's (480 -> 854); the HUD stays at
+    // 'display' (720 or 1080) and the present scales the frame to the swapchain.
+    const int32_t out_h =
+        docked ? banjo::renut_gpu::OutputHeightDocked() : banjo::renut_gpu::OutputHeightHandheld();
     static int32_t last_display = 0;
-    if (last_display != display) {
-      last_display = display;
-      plume::Deko3DSetSwapChainSize(display == 1080 ? 1920u : 1280u, display == 1080 ? 1080u : 720u);
-      RGPU_INFO("[renut] {} mode: the swapchain at {}", docked ? "docked" : "handheld",
-                display == 1080 ? "1920x1080" : "1280x720");
+    static bool last_docked = false;
+    if (last_display != out_h || last_docked != docked) {
+      last_display = out_h;
+      last_docked = docked;
+      const uint32_t out_w = (uint32_t(out_h) * 16u / 9u + 1u) & ~1u;
+      banjo::renut_gpu::NoteOutputRequested(docked, out_h);
+      plume::Deko3DSetSwapChainSize(out_w, uint32_t(out_h));
+      if (RexSwitchPerfResolution)  // di-nx (2026-12-14): the SDK's perf overlay / log shows the output size
+        RexSwitchPerfResolution(out_w, uint32_t(out_h));
+      RGPU_INFO("[renut] {} mode: the swapchain at {}x{}", docked ? "docked" : "handheld", out_w, out_h);
     }
 #endif
   }
@@ -1094,6 +1113,19 @@ REXCVAR_DEFINE_DOUBLE(banjo_renut_dynamic_average_weight, 0.06, "Nuts&Bolts/Grap
                       "fps, 0.15 in about a fifth)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// di-nx t53 (the user 18/12: 720 -> 630 -> 540 before the GPU boost): the dynamic resolution has a lower step to
+// take (its switch is on, a range of 2 steps or more, not at the lowest). di_clock_impl.h holds the GPU boost while so.
+bool DynamicResolutionCanStepDown() {
+  const int count = g_dynamic_active.load(std::memory_order_relaxed);
+  return count >= 2 && std::clamp(g_dynamic_step.load(), 0, count - 1) > 0;
+}
+int32_t DynamicResolutionLinesNow() {
+  const int count = g_dynamic_active.load(std::memory_order_relaxed);
+  if (count < 1)
+    return 0;
+  return g_dynamic_steps[g_dynamic_docked ? 1 : 0][std::clamp(g_dynamic_step.load(), 0, count - 1)];
+}
+
 void NoteGpuFrameForDynamicResolution(double gpu_ms) {
   const int mode = g_dynamic_docked ? 1 : 0;
   const int count = g_dynamic_active.load(std::memory_order_relaxed);  // rr6-nx (2026-11-22): 0 while its switch is off
@@ -1193,7 +1225,10 @@ void NoteGpuFrameForDynamicResolution(double gpu_ms) {
                   "{} MB (sasrt_dynamic_up_memory)", heights[step + 1], free_mb, need_mb,
                   banjo::renut_gpu::MemoryLowMarkMb());
     }
-    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !memory_ok)  // port 58: the governor
+    // di-nx t53: no step up while the GPU boost is on (its faster frames are the boost's, not room at 460 MHz); the
+    // boost ends by its own rule, then the steps go up.
+    if (predicted(step + 1) > up_limit || banjo::renut_gpu::MemoryLow() || !memory_ok ||
+        di::clock::GpuActive())  // port 58: the governor
       fits_since = now;
     if (since >= up_seconds && std::chrono::duration<double>(now - fits_since).count() >= up_seconds) {
       next = step + 1;

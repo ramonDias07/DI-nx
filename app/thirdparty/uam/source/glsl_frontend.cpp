@@ -340,11 +340,19 @@ initialize_context(struct gl_context *ctx, gl_api api)
 	ctx->Driver.NewProgram = new_program;
 }
 
-static struct gl_context gl_ctx;
+// di-nx (t52, from lp2-nx t68): one context per uam thread (several compile at once during a shader hold), made by the
+// thread's glsl_frontend_init (uam::init) on the heap (a gl_context is large for a thread's TLS block). The types and
+// the built-in functions stay shared: Mesa guards those with its own locks.
+static thread_local struct gl_context* t_glCtx;
+#define gl_ctx (*t_glCtx)
 
 void glsl_frontend_init()
 {
-	initialize_context(&gl_ctx, API_OPENGL_CORE);
+	if (!t_glCtx)
+	{
+		t_glCtx = static_cast<struct gl_context*>(calloc(1, sizeof(struct gl_context)));
+		initialize_context(t_glCtx, API_OPENGL_CORE);
+	}
 }
 
 void glsl_frontend_exit()

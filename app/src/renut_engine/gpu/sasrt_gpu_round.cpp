@@ -246,6 +246,13 @@ REXCVAR_DEFINE_BOOL(sasrt_gpu_clip_spec, true, "SASRT/GPU",
                     "distance of 0, which clips nothing: same pixels. A draw with a plane keeps both (PipelineKey bit 3)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+REXCVAR_DEFINE_BOOL(di_readback_no_l2, true, "DeadIsland/GPU",
+                    "di-nx (2026-12-17, t44): the full barrier after an image-to-buffer readback (~14 a gameplay frame) "
+                    "waits for the copy but no longer flushes and drops the whole L2 (DkInvalidateFlags_L2Cache): the CPU "
+                    "reads the readbacks only after the slot's fence, which is signalled with the cache flush, and the GPU "
+                    "sees the copy's writes through the L2. Same bytes: same pixels")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 REXCVAR_DEFINE_BOOL(sasrt_gpu_lean_barrier_skip, true, "SASRT/GPU",
                     "deko3d renderer (second GPU round, item 27, A/B 117): a barrier that only moves textures into a "
                     "colour or depth target layout (a fragment barrier, no cache dropped: banjo_deko3d_lean_barriers) is "
@@ -732,6 +739,7 @@ void ApplyPlume() {
   plume::g_deko3dOptions.preciseDepthResolve = On(kPreciseDepth);
   plume::g_deko3dOptions.decompressMerge = On(kDecompressMerge);
   plume::g_deko3dOptions.readbackMerge = On(kReadbackMerge);
+  plume::g_deko3dOptions.readbackNoL2 = REXCVAR_GET(di_readback_no_l2);  // di-nx (2026-12-17, t44)
   plume::g_deko3dOptions.dataOnlyInvalidate = On(kDataInvalidate);
   plume::g_deko3dOptions.tiledCache = On(kTiledCache);
   plume::g_deko3dOptions.lazyDepthResolve = On(kLazyDepth);

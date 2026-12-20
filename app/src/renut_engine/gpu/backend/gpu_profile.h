@@ -57,4 +57,19 @@ inline bool FrameDiagActive() {
 void FrameDiagNoteEvent(std::string_view line);
 uint32_t FrameDiagNextDrawOrdinal();
 
+// di-nx t26 (di_diag_ps_cost, diagnostic): one frame, di_diag_ps_cost seconds after the first, gets a timestamp (and the
+// pixel shader invocations counter, deko3d) before EVERY draw; when the GPU is done the log lists the draws' GPU time
+// and pixels shaded by pixel shader, vertex shader and target ("[pscost]" lines). Off (0): PsCostActive() stays false
+// and nothing else runs (the draw paths check it only inside their gpu_profile::Timed() block).
+struct DrawCost {
+  uint64_t ps = 0, vs = 0;  // shader hashes (0: no pixel shader)
+  uint32_t width = 0, height = 0;  // the first target's host size
+  uint32_t blend = 0, depth_control = 0, color_mask = 0;  // RB_BLENDCONTROL[0], RB_DEPTHCONTROL, the colour mask
+  uint8_t color_count = 0;
+  bool depth = false;
+};
+extern bool g_recording_ps_cost;
+inline bool PsCostActive() { return g_recording_ps_cost; }
+void MarkDraw(VideoState &s, const DrawCost &d);
+
 } // namespace renut::gpu::gpu_profile

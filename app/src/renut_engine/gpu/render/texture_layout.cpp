@@ -2,8 +2,10 @@
  * @file    gpu/render/texture_layout.cpp
  */
 #include "renut_engine/gpu/render/texture_layout.h"
+#include "renut_engine/gpu/log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 
 namespace renut::gpu {
@@ -242,11 +244,35 @@ void GetTextureDataSizes(const TextureFetch &fetch, u32 &base_bytes, u32 &mip_by
   fetch.Size(width, height, depth);
   const bool layered = dimension == TextureDimension::Cube || fetch.Stacked();
   base_bytes = LevelBytes(base, dimension, bpp) * (layered ? depth : 1);
-  for (u32 level = 1; level <= fetch.MaxMipLevel(); ++level) {
-    const TextureLevelLayout mip = GetTextureLevelLayout(fetch, level);
-    mip_bytes = mip.offset + LevelBytes(mip, dimension, bpp) * slices;
-    if (mip.in_tail)
-      break;
+  // di-nx (2026-12-17, t47, C2: GetTextureLevelLayout was 12.7 % of the render thread's samples in t46): the loop below
+  // kept only the last level's answer (MaxMipLevel, or the first level in the packed tail), and asked each level from
+  // the start of the mip chain (O(levels^2) steps). The walk to MaxMipLevel passes every smaller level on the way, and a
+  // level in the tail has the tail's storage (offset, pitch, height, depth: all LevelBytes reads) whichever level of the
+  // tail it is, and the dimensions only shrink, so once in the tail every later level is: the last level's answer is the
+  // same bytes. One walk. The first 4096 calls also run the old loop and log a difference (none expected).
+  const u32 max_level = fetch.MaxMipLevel();
+  if (max_level) {
+    const TextureLevelLayout last = GetTextureLevelLayout(fetch, max_level);
+    mip_bytes = last.offset + LevelBytes(last, dimension, bpp) * slices;
+  }
+  static std::atomic<u32> checks{0};
+  if (checks.load(std::memory_order_relaxed) < 4096) [[unlikely]] {
+    const u32 n = checks.fetch_add(1, std::memory_order_relaxed);
+    u32 old_bytes = 0;
+    for (u32 level = 1; level <= max_level; ++level) {
+      const TextureLevelLayout mip = GetTextureLevelLayout(fetch, level);
+      old_bytes = mip.offset + LevelBytes(mip, dimension, bpp) * slices;
+      if (mip.in_tail)
+        break;
+    }
+    static std::atomic<u32> bad{0};
+    if (old_bytes != mip_bytes) {
+      if (bad.fetch_add(1, std::memory_order_relaxed) < 8)
+        RGPU_WARN("[texture_layout] one-walk mip size {} differs from the per-level loop {} (format {}, levels {})",
+                  mip_bytes, old_bytes, u32(fetch.Format()), max_level);
+    } else if (n == 4095) {
+      RGPU_INFO("[texture_layout] one-walk mip sizes: 4096 checked, {} differ", bad.load(std::memory_order_relaxed));
+    }
   }
 }
 

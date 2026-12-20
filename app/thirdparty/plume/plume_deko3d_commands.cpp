@@ -1906,12 +1906,14 @@ namespace plume {
             if (merge) {
                 flushBarriers();
                 pendingBarrierMode = DkBarrier_Full;
-                pendingBarrierInvalidate |= DkInvalidateFlags_L2Cache;
+                // di-nx (2026-12-17, t44): Deko3DOptions::readbackNoL2.
+                if (!Deko3DGetOptions().readbackNoL2)
+                    pendingBarrierInvalidate |= DkInvalidateFlags_L2Cache;
                 pendingBarrierWhy = Deko3DWhyCopy;
                 pendingBarrier = true;
             } else {
                 flushBarriers();
-                dkCmdBufBarrier(cmd, DkBarrier_Full, DkInvalidateFlags_L2Cache);
+                dkCmdBufBarrier(cmd, DkBarrier_Full, Deko3DGetOptions().readbackNoL2 ? 0u : uint32_t(DkInvalidateFlags_L2Cache));
             }
         }
         else {

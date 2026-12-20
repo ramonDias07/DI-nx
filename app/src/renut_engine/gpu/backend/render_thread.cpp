@@ -33,6 +33,13 @@
 
 #include <rex/cvar.h>
 #include <rex/kernel/guest_block_hook.h>  // ssasr-nx (the thread batch F3)
+#include "renut_engine/gpu/render/pipeline.h"       // PrebuildBacklog (di-nx t52, shader hold from lp2-nx)
+#include "renut_engine/gpu/banjo_renut_deko3d.h"    // CompilesInFlight (same)
+#if defined(PLUME_DEKO3D)
+#include <plume_deko3d.h>  // Deko3DHurryCompiles / Deko3DCompileHold (same)
+#endif
+
+REXCVAR_DECLARE(bool, di_shader_hold);  // di-nx t52: game_menu.cpp
 
 // banjo-nx (2026-10-20, from sa2-nx): see g_done_waiters and Run.
 // rr6-nx (2026-11-03, from sasrt-nx, which found this on its console): the game running ahead of the render thread can
@@ -136,6 +143,7 @@ REXCVAR_DEFINE_INT32(ssasr_submit_worker_core, 2, "Banjo/Renut",
 #endif
 
 #if defined(__SWITCH__)
+#include <switch.h>  // di-nx t52 (lp2-nx t36): the shader hold reads the pads (PadState)
 // blur-nx (2026-11-17, the Renut audit's #11): the SDK's address-wait helpers (threading_switch.cpp).
 extern "C" bool RexSwitchWaitIfEqual(volatile uint32_t* word, uint32_t value, int64_t ns);
 extern "C" void RexSwitchWakeAddress(volatile uint32_t* word, int32_t count);
@@ -1955,7 +1963,145 @@ std::string LateInputReport() {
          backlog + runs_line;
 }
 
+// di-nx t52 (2026-12-18): copied from lp2-nx render_thread.cpp (shader hold, t31/t36/t37/t68).
+// lp2-nx (2026-12-05, the user): the hold only waits; nothing is turned off. A shader first needed later still compiles
+// at its draw and is written to the SD cache as before, so each region pays once.
+// lp2-nx (2026-12-05, shader hold): di_shader_hold (game_menu.cpp). When an area load makes many new shaders at once,
+// the game thread waits here, at its frame boundary, until the pipeline prebuild and the deko3d compiles drain: one
+// loading pause instead of hundreds of hitches in play. Game thread only (QueueFrame's caller).
+namespace {
+constexpr int kHoldStartJobs = 16;         // pipelines ready to build that start a hold
+constexpr int kHoldMaxMs = 90000;          // the most one hold lasts
+constexpr int kHoldQuietMs = 500;          // nothing left for this long ends it
+constexpr int kHoldPollMs = 50;
+constexpr int kHoldCheckMs = 100;          // the backlog (a mutex) is looked at this often when no hold is on
+constexpr int kHoldCooldownMs = 2000;      // after a hold, none starts for this long
+std::atomic<int> g_shader_hold_left{-1};
+// lp2-nx t31 (2026-12-06, teste 29: the notice at every start for the same shaders): true once the hold has seen a real
+// compile. A hold of the pipeline list only (the shaders come from the SD cache, every start) shows no notice.
+std::atomic<bool> g_shader_hold_new{false};
+
+#if defined(__SWITCH__)
+}  // namespace
+}  // namespace renut::gpu::render_thread
+namespace rex::input::nx { void LatchButtons(uint64_t hid_buttons, uint32_t ms); }  // sdk switch_input_driver.cpp
+namespace rex::audio::nx { void SetOutputHold(bool on); }  // lp2-nx t37: sdk switch_audio_system.cpp
+namespace renut::gpu::render_thread {
+namespace {
+// lp2-nx (2026-12-07, t36): the buttons that end a hold and are handed to the game (the CG skip and menu presses). Not
+// + and - together (the port menu).
+constexpr uint64_t kHoldSkipButtons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y |
+                                      HidNpadButton_Plus | HidNpadButton_Minus;
+constexpr uint32_t kHoldLatchMs = 250;  // the press as the game sees it: held this long after the hold, then let go
+#endif
+
+void ShaderHold() {
+  if (!REXCVAR_GET(di_shader_hold))
+    return;
+  const auto running = [] {
+    std::lock_guard lock(g_mutex);
+    return g_running && !g_stopping;
+  };
+  static Clock::time_point next_check{};
+  static Clock::time_point cooldown_until{};
+  const Clock::time_point now = Clock::now();
+  if (now < next_check || now < cooldown_until)
+    return;
+  next_check = now + std::chrono::milliseconds(kHoldCheckMs);
+  if (!running())
+    return;
+  const int backlog = renut::gpu::PrebuildBacklog();
+  if (backlog < kHoldStartJobs)
+    return;
+
+  const int flight = banjo::renut_gpu::deko3d::CompilesInFlight();
+  RGPU_INFO("[shader hold] start: {} pipelines queued, {} compiles in flight", backlog, flight);
+  renut::gpu::PrebuildWarmPause(true);  // di-nx t55: the hold builds the level's jobs only (balanced below)
+  g_shader_hold_new.store(flight > 0, std::memory_order_relaxed);
+  g_shader_hold_left.store(backlog + flight, std::memory_order_relaxed);
+#if defined(PLUME_DEKO3D)
+  plume::Deko3DHurryCompiles(true);  // the compile rests are lifted for the hold (balanced below)
+  plume::Deko3DCompileHold(true);  // lp2-nx t68: the extra uam threads compile meanwhile (balanced below)
+  rex::audio::nx::SetOutputHold(true);  // lp2-nx t37: the sound waits with the game (balanced below)
+#endif
+  const Clock::time_point start = Clock::now();
+  Clock::time_point quiet_since{};
+  bool quiet = false;
+  const char *reason = "drained";
+  int pipelines = backlog, compiles = flight;
+#if defined(__SWITCH__)
+  // lp2-nx t36: the pads read here on their own state (the game's driver reads them only when the game runs); the first
+  // update is the baseline, so a button already held when the hold starts is no press.
+  PadState hold_pad;
+  padInitialize(&hold_pad, HidNpadIdType_No1, HidNpadIdType_Handheld);
+  padUpdate(&hold_pad);
+  uint64_t skip_pressed = 0;
+#endif
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(kHoldPollMs));
+    const Clock::time_point t = Clock::now();
+    if (!running()) {
+      reason = "stopping";
+      break;
+    }
+#if defined(__SWITCH__)
+    padUpdate(&hold_pad);
+    const uint64_t down = padGetButtonsDown(&hold_pad) & kHoldSkipButtons;
+    const uint64_t held_now = padGetButtons(&hold_pad);
+    const bool port_menu = (held_now & HidNpadButton_Plus) && (held_now & HidNpadButton_Minus);
+    if (down && !port_menu) {
+      skip_pressed = down;
+      reason = "a button pressed (handed to the game)";
+      break;
+    }
+#endif
+    pipelines = renut::gpu::PrebuildBacklog();
+    compiles = banjo::renut_gpu::deko3d::CompilesInFlight();
+    if (compiles > 0)
+      g_shader_hold_new.store(true, std::memory_order_relaxed);
+    g_shader_hold_left.store(pipelines + compiles, std::memory_order_relaxed);
+    if (pipelines == 0 && compiles == 0) {
+      if (!quiet) {
+        quiet = true;
+        quiet_since = t;
+      }
+      if (t - quiet_since >= std::chrono::milliseconds(kHoldQuietMs))
+        break;
+    } else {
+      quiet = false;
+    }
+    if (t - start >= std::chrono::milliseconds(kHoldMaxMs)) {
+      reason = "time limit";
+      break;
+    }
+  }
+#if defined(PLUME_DEKO3D)
+  plume::Deko3DHurryCompiles(false);
+  plume::Deko3DCompileHold(false);  // lp2-nx t68
+  rex::audio::nx::SetOutputHold(false);
+#endif
+#if defined(__SWITCH__)
+  if (skip_pressed)
+    rex::input::nx::LatchButtons(skip_pressed, kHoldLatchMs);
+#endif
+  const bool had_new = g_shader_hold_new.exchange(false, std::memory_order_relaxed);
+  const Clock::time_point end = Clock::now();
+  g_shader_hold_left.store(-1, std::memory_order_relaxed);
+  renut::gpu::PrebuildWarmPause(false);  // di-nx t55
+  RGPU_INFO("[shader hold] end after {:.1f} s ({}): {} pipelines, {} compiles left; {}",
+            std::chrono::duration<double>(end - start).count(), reason, pipelines, compiles,
+            had_new ? "new shaders compiled" : "cache only (no notice)");
+  cooldown_until = end + std::chrono::milliseconds(kHoldCooldownMs);
+}
+}  // namespace
+
+int ShaderHoldLeft() {
+  return g_shader_hold_left.load(std::memory_order_relaxed);
+}
+bool ShaderHoldCompiling() { return g_shader_hold_new.load(std::memory_order_relaxed); }
+
 uint64_t QueueFrame(std::function<void()> work) {
+  ShaderHold();  // di-nx t52 (lp2-nx shader hold): before this frame is counted
   {
     std::lock_guard lock(g_mutex);
     ++g_frames_queued;

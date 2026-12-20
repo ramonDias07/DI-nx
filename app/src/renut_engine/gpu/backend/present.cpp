@@ -143,6 +143,11 @@ void RebuildSwapChain(VideoState &s) {
   if (!s.swap_chain->resize() || !detail::BuildSwapChainTargets(s)) {
     if (s.swap_chain->getWidth() && s.swap_chain->getHeight())
       RGPU_ERROR("Swapchain resize failed");  // 0x0 while minimized is expected
+    // di-nx (2026-12-14, menu standard from XMOW): an experimental OUTPUT (1440 docked, 1080 handheld) that could not be
+    // made is refused; surfaces.cpp asks for the mode's own size at the next frame.
+    banjo::renut_gpu::NoteOutputResult(false);
+  } else {
+    banjo::renut_gpu::NoteOutputResult(true);  // di-nx (2026-12-14): the size asked was made
   }
 }
 

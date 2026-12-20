@@ -19,7 +19,8 @@
 #include "renut_engine/gpu/ultimate.h"
 
 // Port 441 (2026-11-30; Theft4-NX's R3: GTA IV's guest physical memory is short, it cut the record heap to 1 MiB).
-REXCVAR_DEFINE_INT32(renut_record_heap_mb, 64, "Renut",
+// di-nx (2026-12-13, banco de tecnicas, td-nx 0.1.3: < 1 MiB used there, 16 gave the game 48 MB back): 16 by default.
+REXCVAR_DEFINE_INT32(renut_record_heap_mb, 16, "Renut",
                      "The record heap's size in MiB at most (natively created resources' records): 1 to 64; with less "
                      "guest physical memory left the heap takes 48, 32, 24 or 16 below it, the first that can be "
                      "reserved (port 161). A port whose game keeps its own Direct3D (its resources are not created "

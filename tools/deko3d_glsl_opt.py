@@ -3503,6 +3503,81 @@ def pass_invariant(text):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# pass: di_shadow_noinvariant — di-nx (2026-12-16), DI_GLSL_SHADOW_NOINVARIANT=1 only (off by default), after invariant.
+# The shadow-map vertex shaders below lose `invariant gl_Position;`, so uam fuses their position arithmetic (FFMA).
+# NOT bit-exact: the depth written into the shadow map moves by a few ulp. Why that cannot show: a shadow map is
+# written once per object by one vertex shader and later compared, with a bias, against a depth the lighting pixel
+# shader computes; nothing draws the same geometry into it again with an equal-style test. The Dishonored bug that
+# made `invariant` (pass_invariant) was a depth prepass against a colour pass on the same screen target, which these
+# shaders never draw into.
+# Evidence for the list (only what could be proven; the pipeline key has no target size, and its depth formats, 33
+# and 76, are used by shadow and screen pipelines alike):
+#   - diagnostico/sd-cache-t31/pipeline_list.bin: every pipeline of each of these VS has a null pixel shader, no
+#     colour target and colour mask 0 (none appears with a real pixel shader);
+#   - [pscost] lines of logs t26, t27, t31 and t32 (top 40 rows per captured frame, keyed by target size): each was
+#     seen only on 560x512 or 1040x1024 depth targets (the shadow maps), never on 1200x720 / 1280x720.
+#   Left out: B8E27CD36D8DC3FD (null PS but also a 1200x720 depth draw, and also used with a real pixel shader); the
+#   other null-PS VS (29B21442698A4ED0, A79E7330F619D009, 3EE5D8D0776CC637, E807B136A4E9E512, D819BACEFEFE11A7,
+#   226EF5B72B44CE02, DE9DC9C7324734BA, F5183E53DE45FE20): no target size in any log, not proven.
+DI_SHADOW_NOINVARIANT_VS = frozenset((
+    '72909752AADD8762',  # 1040x1024 x3, 560x512 x2
+    'C675BB7629C44AC7',  # 1040x1024 x3
+    '369D8EC9D19F6198',  # 1040x1024 x3, 560x512 x1
+    'EE28E3586E718DDB',  # 560x512 x2 (t32: 53 draws, 2.91 ms)
+    'E41A77A0B76CD671',  # 560x512 x1
+    '794616098838D175',  # 560x512 x1 (t32: 20 draws, 1.36 ms)
+    'BF9857666619F986',  # 560x512 x1
+))
+# Second list (di-nx, 2026-12-16, for t34), DI_GLSL_SHADOW_NOINVARIANT2=1 on its own switch so the first list (tested
+# in t33: EE28 2.91 -> 2.54 ms) stays as it was. Same reasoning; the evidence is wider than the first list's:
+#   - pipeline_list.bin (t31): every pipeline of each has no colour target, colour mask 0 and z test+write GEQUAL
+#     (dc 00700266/00700766, the 0x500 difference is the stencil function with stencil off); the pixel shader is null
+#     or a depth-only alpha-test one (F85F5D512BD9C0DD, 7EC95E4FA968B451, DA89F08C1C32160B, 932DDBFEE83BD9EA);
+#   - the full draw log of t20 (frames 2341-2342, every draw): each drew only with the shadow viewport (half-size
+#     384x384, depth B77A9530); the only VS that drew both there and on the screen were B8E27CD36D8DC3FD and
+#     3EE5D8D0776CC637 (900x540 depth, null PS: a screen depth draw), both left out;
+#   - [pscost] t26..t33: seen only on 560x512 / 1040x1024 depth; every screen depth-only row (1200x720 depth,
+#     1.728 M pixels a frame) is B8E2's three full-screen draws.
+#   Still left out (no draw seen anywhere): 29B21442698A4ED0, D819BACEFEFE11A7, 226EF5B72B44CE02, DE9DC9C7324734BA,
+#   F5183E53DE45FE20; and A3ED91EB1E3E175D (shadow-only in t20, but its list also has colour pipelines, PS
+#   0AE6D418FF7F3DA8 with mask F).
+DI_SHADOW_NOINVARIANT2_VS = frozenset((
+    'E807B136A4E9E512',  # t20 drawlog: 2 draws shadow; t33: 560x512 x1 (11 draws); null PS only
+    'A79E7330F619D009',  # t20 drawlog: 64 draws shadow; null PS only
+    '430216C2F399824A',  # t20 drawlog: 146 draws shadow (PS 7EC9); t33: 560x512 x1
+    '5BD4444E166EC67A',  # t20 drawlog: 8 draws shadow (PS DA89)
+    'C74145A5220F0410',  # t33: 560x512 x1 (11 draws, PS F85F)
+    '4C73D15B5EE7D831',  # 1040x1024 x2 (PS F85F)
+))
+
+
+_DI_FXAA_EARLY = None
+
+
+def pass_di_fxaa_early(text, name=None):
+    """di-nx t36: FXAA early exit in PS B182DF781B6B66B2 (tools/di_fxaa_early.py)."""
+    global _DI_FXAA_EARLY
+    if _DI_FXAA_EARLY is None:  # by path: python -I does not put tools/ on sys.path
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('di_fxaa_early', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'di_fxaa_early.py'))
+        _DI_FXAA_EARLY = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_DI_FXAA_EARLY)
+    return _DI_FXAA_EARLY.apply(text, name)
+
+
+def pass_di_shadow_noinvariant(text, name=None):
+    """The listed shadow-map vertex shaders without `invariant gl_Position;` (di-nx, DI_GLSL_SHADOW_NOINVARIANT=1 for
+    the first list, DI_GLSL_SHADOW_NOINVARIANT2=1 for the second)."""
+    if name is None:
+        return text
+    n = name.upper()
+    if not ((os.environ.get('DI_GLSL_SHADOW_NOINVARIANT') == '1' and n in DI_SHADOW_NOINVARIANT_VS) or
+            (os.environ.get('DI_GLSL_SHADOW_NOINVARIANT2') == '1' and n in DI_SHADOW_NOINVARIANT2_VS)):
+        return text
+    return text.replace('invariant gl_Position;\n', '', 1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # pass: clamp7e3 — a 7e3 target's output clamped to the 7e3 range (dishonored-nx, 2026-10-31, dishonored_renut_clamp_7e3;
 # renut-ultimate port 106, constant 990)
 # The Xenos stores a 2_10_10_10_FLOAT colour (7e3: 3-bit exponent, 7-bit mantissa, no sign) clamped to 0..31.875 and its
@@ -3772,6 +3847,58 @@ def pass_dmc_pwl_fast(text):
         with_fn = insert_before_main(text, _PWL_FN)
         return with_fn if with_fn != text else original
     return text
+
+
+# di-nx (2026-12-15): pass di_gamma_minmax, DI_GLSL_GAMMA_MINMAX=1 only (off by default), after dmc_pwl_fast. Two
+# rewrites of the gamma code every pixel shader has, the same values (the proofs below; checked over every float32 in
+# [0, 1] by the scratch verify script of that day), fewer instructions:
+# 1. dk_pwl_srgb (the fetch degamma): clamp(v) then max of four lines -> max of the four lines each saturated. On [0, 1]
+#    every line is <= 1 and the max is >= line 0 >= 0, so saturating each line changes nothing; below 0 every line
+#    saturates to 0 (= f(0)); above 1 line 3 saturates to 1 (= f(1) to the ulp: fma(1, 2.0138404, -1.0138404)); NaN:
+#    .SAT gives 0 as the clamp did. uam folds each clamp into its FMUL/FFMA (.SAT): one instruction a channel less.
+# 2. The target gamma encode (constant 924 bit 0): c = clamp(x) * 1024, then a mix cascade over the segments >= 64,
+#    >= 128, >= 512 with slopes 1, 1/2, 1/4, 1/8 -> min of the four lines (the curve is concave and continuous, so the
+#    segment the cascade picks is the smallest line), each line as one fma: ((1024c + k) * 2^-n) == fma(c, 1024 * 2^-n,
+#    k * 2^-n) bit for bit (1024c is exact and a power-of-two scale commutes with the rounding). Three compares and
+#    three selects a channel become three mins.
+_PWL_BODY_OLD = (
+    '    float x = clamp(v, 0.0, 1.0);\n'
+    '    return max(max(x * 0.24926686, fma(x, 0.49853372, -0.06256109)),\n'
+    '               max(fma(x, 1.00030547, -0.25146628), fma(x, 2.01384040, -1.01384040)));\n'
+)
+_PWL_BODY_NEW = (
+    '    // di-nx di_gamma_minmax: each line saturated (= clamp(v) first, see deko3d_glsl_opt.py)\n'
+    '    return max(max(clamp(v * 0.24926686, 0.0, 1.0), clamp(fma(v, 0.49853372, -0.06256109), 0.0, 1.0)),\n'
+    '               max(clamp(fma(v, 1.00030547, -0.25146628), 0.0, 1.0), clamp(fma(v, 2.01384040, -1.01384040), 0.0, 1.0)));\n'
+)
+assert _PWL_BODY_OLD in _PWL_FN
+_GAMMA_ENC_RE = re.compile(
+    r'vec3 (_\d+) = clamp\((_\d+)\.xyz, vec3\(0\.0\), vec3\(1\.0\)\) \* 1024\.0;\n'
+    r'(\s*)vec3 (_\d+) = mix\(mix\(mix\(\1, \(\1 \+ vec3\(64\.0\)\) \* vec3\(0\.5\), greaterThanEqual\(\1, vec3\(64\.0\)\)\), '
+    r'\(\1 \+ vec3\(256\.0\)\) \* vec3\(0\.25\), greaterThanEqual\(\1, vec3\(128\.0\)\)\), '
+    r'\(\1 \+ vec3\(1024\.0\)\) \* vec3\(0\.125\), greaterThanEqual\(\1, vec3\(512\.0\)\)\) '
+    r'\* vec3\(0\.0039215688593685626983642578125\);')
+
+
+def _gamma_enc_sub(m):
+    c, src, ind, out = m.groups()
+    return (f'vec3 {c} = clamp({src}.xyz, vec3(0.0), vec3(1.0));  // di-nx di_gamma_minmax\n'
+            f'{ind}vec3 {out} = min(min({c} * 1024.0, fma({c}, vec3(512.0), vec3(32.0))), '
+            f'min(fma({c}, vec3(256.0), vec3(64.0)), fma({c}, vec3(128.0), vec3(128.0)))) '
+            f'* vec3(0.0039215688593685626983642578125);')
+
+
+def pass_di_gamma_minmax(text):
+    """The gamma code with fewer instructions, the same values (di-nx, DI_GLSL_GAMMA_MINMAX=1 only)."""
+    if os.environ.get('DI_GLSL_GAMMA_MINMAX') != '1':
+        return text
+    text = text.replace(_PWL_BODY_OLD, _PWL_BODY_NEW)
+    # Only where c is the cascade's alone (its declaration and the 7 uses in the cascade).
+    def sub(m):
+        if len(re.findall(r'\b' + re.escape(m.group(1)) + r'\b', text)) != 8:
+            return m.group(0)
+        return _gamma_enc_sub(m)
+    return _GAMMA_ENC_RE.sub(sub, text)
 
 
 # ssasr-nx (2026-12-01, the Sunshine Tour shader work; the user: "do 1 and 4 ... also come up with 3 other exact ones to do
@@ -5170,7 +5297,10 @@ PASSES = [
     ('clamp7e3', pass_clamp7e3),  # dishonored-nx (2026-10-31; port 106): constant 990, the last pixel pass
     ('nan7e3', pass_nan7e3),  # port 538 (pgr3-nx): after clamp7e3
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
+    ('di_gamma_minmax', pass_di_gamma_minmax),  # di-nx (2026-12-15): DI_GLSL_GAMMA_MINMAX=1 only (exact), after dmc_pwl_fast
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
+    ('di_shadow_noinvariant', pass_di_shadow_noinvariant),  # di-nx (2026-12-16): DI_GLSL_SHADOW_NOINVARIANT=1 only (NOT exact), after invariant
+    ('di_fxaa_early', pass_di_fxaa_early),  # di-nx (2026-12-16, t36): DI_GLSL_FXAA_EARLY=1 only (NOT exact), PS B182 only, last
 ]
 # banjo-nx (2026-10-21): scaled targets (648p / 900p): scale1 and fragscale (1x only) are not in the default.
 # Port 538: selconst (exact, +0.63 % pixel code on PGR3) and negabs (not exact where uam folds 0 * c) are not either.
@@ -5187,10 +5317,13 @@ if _GLSL_OFF:
 STAGE_OF = {'earlykill': 'frag', 'noearly': 'frag', 'facesign': 'frag', 'clipspec': 'vert', 'nofxaa': 'frag',
             'vsepi': 'vert', 'expwin': 'vert', 'expparts': 'vert', 'stack3d': 'frag', 'fetchendian': 'vert', 'expfmt': 'vert', 'skinonce': 'vert', 'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag', 'fixed16bias': 'frag'}
 STAGE_OF['invariant'] = 'vert'  # dishonored-nx (port 100)
+STAGE_OF['di_shadow_noinvariant'] = 'vert'  # di-nx (2026-12-16)
 STAGE_OF['clamp7e3'] = 'frag'  # dishonored-nx (port 106)
 STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)
 STAGE_OF['rcpzero'] = 'frag'  # S4ep2-XBLA-nx
 STAGE_OF['dmc_pwl_fast'] = 'frag'  # dmc_devil-nx
+STAGE_OF['di_gamma_minmax'] = 'frag'  # di-nx (2026-12-15)
+STAGE_OF['di_fxaa_early'] = 'frag'  # di-nx (2026-12-16, t36)
 STAGE_OF['nan7e3'] = 'frag'  # port 538 (pgr3-nx)
 STAGE_OF['vfetchbound'] = 'vert'  # port 538 (pgr3-nx)
 STAGE_OF['scalespec'] = 'frag'  # ssasr-nx (2026-11-30): the words are the pixel shader's fetches'
@@ -5237,7 +5370,8 @@ def optimise(text, passes=DEFAULT, stage=None, name=None):
                 text = fn(text, stage)
             else:
                 text = fn(text, name) if fn in (pass_gpr32, pass_lightbranch, pass_nullps, pass_skinonce, pass_nofxaa,
-                                                pass_noearly, pass_twinsel) else fn(text)
+                                                pass_noearly, pass_twinsel, pass_di_shadow_noinvariant,
+                                                pass_di_fxaa_early) else fn(text)
     return text
 
 

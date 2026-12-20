@@ -89,7 +89,9 @@ REXCVAR_DEFINE_BOOL(banjo_system_core_compiles, false, "Banjo/Threads",
 // core 2 actually": 2 by default (the game's core 2, as banjo_background_compile_core's default). -1: every core of the
 // process (with four cores, the system core too), no preferred core: the kernel places them (floating). -2: as before
 // (banjo_background_compile_core / banjo_system_core_compiles / banjo_system_core_uam).
-REXCVAR_DEFINE_INT32(sasrt_compile_threads_core, 2, "Banjo/Threads",
+// di-nx (2026-12-13, banco de tecnicas LP2-t34a: floating compile threads cut the shader holds from up to 17.9 s to
+// 1.6-3.7 s on the console): -1 by default.
+REXCVAR_DEFINE_INT32(sasrt_compile_threads_core, -1, "Banjo/Threads",
                      "The shader compile threads' core (uam, the pipeline prebuild workers, the list writer, the cache "
                      "saver): 0-3 pinned there (2: the user, 2026-11-22), -1 every core with no preferred one "
                      "(floating), -2 as banjo_background_compile_core / banjo_system_core_compiles / "
@@ -450,8 +452,20 @@ REXCVAR_DEFINE_INT32(banjo_renut_display_height_docked, 720, "Banjo/Enhancements
                      "The display's resolution when docked on deko3d (2026-10-21; the swapchain change from sa2-nx "
                      "1.0.3.1): 720 = 1280x720, which the console scales to the TV; 1080 = the swapchain made at "
                      "1920x1080 and the HUD, menus and text drawn at it (1.5x). Docking and undocking switch at the next "
-                     "frame")
-    .range(720, 1080);
+                     "frame. di-nx (2026-12-14, menu standard from XMOW): the docked OUTPUT, any of 1440 "
+                     "(experimental: 1080 if the swapchain cannot be made), 1080, 900, 720, 612, 540, 480, 360 (the "
+                     "swapchain at height*16/9 x height); the HUD stays at 1080 from 1080 up and at 720 below, the "
+                     "present scales the frame to the swapchain. Another value: 1080")
+    .range(360, 1440);  // di-nx (2026-12-14, menu standard from XMOW): was 720..1080
+// di-nx (2026-12-13, the user via Melhorar Ports: every port has INTERNAL and OUTPUT RESOLUTION, as XMOW): the
+// handheld output. 540 = the swapchain made at 960x540 (the console scales it to the screen); the HUD and menus are
+// still drawn at 720 and the present scales the frame down to it. 720 = 1280x720, as before. Changes at the next frame.
+// di-nx (2026-12-14, menu standard from XMOW): + 1080 (experimental), 612, 480, 360.
+REXCVAR_DEFINE_INT32(di_display_height_handheld, 720, "Banjo/Enhancements",
+                     "The handheld output: 720 = 1280x720 (the screen's), 540 = 960x540 scaled up by the console. "
+                     "di-nx (2026-12-14, menu standard from XMOW): any of 1080 (experimental: 720 if the swapchain "
+                     "cannot be made), 720, 612, 540, 480, 360; another value: 720. Changes at the next frame")
+    .range(360, 1080);
 REXCVAR_DEFINE_BOOL(banjo_renut_host_mips, true, "Banjo/Enhancements",
                     "Renut's renderer: a resolve destination drawn above 1x (docked: the 3D image at 1.2x, the HUD at "
                     "1.5x) gets an extra host mip level, rebuilt after every resolve, so minified reads of it filter as "
@@ -461,8 +475,15 @@ REXCVAR_DEFINE_BOOL(banjo_renut_host_mips, true, "Banjo/Enhancements",
 REXCVAR_DEFINE_INT32(banjo_renut_upscale_filter, 0, "Banjo/Enhancements",
                      "The scaling of the 3D image from banjo_renut_render_height_* to the display's resolution "
                      "(2026-10-21): 0 = bilinear (one sample a pixel: the cheapest; the user's choice, every config), "
-                     "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper)")
-    .range(0, 1);
+                     "1 = bicubic Catmull-Rom (five bilinear samples a pixel, sharper); di-nx (2026-12-14, menu "
+                     "standard from XMOW: the menu's UPSCALER, from lp3-nx / lp2-nx): 2 = AMD CAS with resize "
+                     "(sharpened by banjo_renut_upscale_sharpness), 3 = AMD FSR1: EASU into an intermediate image then "
+                     "RCAS (0.2 stops); 4 = no filtering (nearest texel, UPSCALER OFF). Read every frame")
+    .range(0, 4);
+REXCVAR_DEFINE_INT32(banjo_renut_upscale_sharpness, 0, "Banjo/Enhancements",
+                     "di-nx (2026-12-14, menu standard from XMOW: the menu's SHARPNESS, from lp3-nx / lp2-nx): CAS's "
+                     "additional sharpness in percent (banjo_renut_upscale_filter 2), read every frame")
+    .range(0, 100);
 REXCVAR_DEFINE_INT32(banjo_renut_diag_smaa_compare_s, 0, "Banjo/Diagnostics",
                      "banjo_renut_smaa comparison pictures (2026-10-21): every N seconds the same frame's 3D image "
                      "before and after SMAA (the HUD not drawn yet) as capturas/smaa_NNN_off.tga and _on.tga next to "
@@ -659,12 +680,37 @@ REXCVAR_DEFINE_INT32(banjo_deko3d_background_compile_share, 10, "Banjo/Enhanceme
                      "rest and is never held back. 100: no rests. Same pixels (the generic variant draws meanwhile). "
                      "2026-10-28: 10 (was 25): the c4 console runs compiled run-time variants without end (50 and 135 "
                      "a run, about 2.1 s each), a quarter of core 2 taken from saturated game cores");
+// di-nx (t52, from lp2-nx t68/t69, the user: the LP2 shader hold and its faster compiles): uam threads in all, their
+// priority, and whether the background compiles rest in play.
+REXCVAR_DEFINE_INT32(di_shader_threads_hold, 3, "Banjo/Threads",
+                     "Shader compile (uam) threads in all, 1-3, during a shader hold (the game waits on the dark "
+                     "screen) or while a draw waits for a compile: the game's cores are idle then. 1: one thread, as "
+                     "before t52")
+    .range(1, 3)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(di_shader_threads_game, 2, "Banjo/Threads",
+                     "Shader compile (uam) threads in all, 1-3, while the game plays (the pipeline prebuild's compiles; "
+                     "the draws use the generic shader meanwhile). 1: one thread, as before t52")
+    .range(1, 3)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(di_shader_compile_priority, 0x3A, "Banjo/Threads",
+                     "Priority of the shader compile (uam) threads while they compile (idle, they take no CPU). 0x3A: "
+                     "just above the game's own threads (0x3B): a compile goes first and the game slows meanwhile. "
+                     "0: banjo_deko3d_compile_priority, as before t52")
+    .range(0, 0x3B)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(di_shader_game_fast, true, "Banjo/Threads",
+                    "In play, the background shader compiles never rest (banjo_deko3d_background_compile_share "
+                    "ignored) and the extra uam threads (di_shader_threads_game) take them too. false: as before t52")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_async_cache_reads, true, "Banjo/Enhancements",
                     "deko3d renderer (2026-10-23, the console's stutters on entering an area: hundreds of new pipelines, "
                     "each variant read from deko3d_shaders.bin on the card by the render thread): a variant the cache "
                     "file holds is read on the uam thread, ahead of the compiles, while the draw uses the shader's "
                     "generic variant (as banjo_deko3d_async_variants does for one that compiles). Same pixels");
-REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_wait_boost, false, "Banjo/Enhancements",
+REXCVAR_DEFINE_BOOL(banjo_deko3d_compile_wait_boost, true, "Banjo/Enhancements",
+                    // di-nx (t52, lp2-nx t69): ON: the boost spans the whole shader hold (one switch in, one out) and
+                    // the CPU BOOST clock thread leaves the clocks alone while it is on (Deko3DCompileBoostActive).
                     // di-nx (2026-12-11, from lp3-nx ef5454e9): OFF by default (the menu's LOAD BOOST row): each
                     // FastLoad/Normal switch lets the system pull the CPU back to its base under the CPU BOOST (lp3-nx
                     // user test t61, the overlay held 1785 only with it off).
@@ -1924,12 +1970,14 @@ void StatsGameFrame() {
     };
     const std::string heights = mode_heights(false) + ", " + mode_heights(true) +
                                 fmt::format(", {} steps between", ::renut::gpu::DynamicSteps());
+    // di-nx (2026-12-14, menu standard from XMOW): + the outputs and the five filters
+    static constexpr const char *kFilters[] = {"bilinear", "bicubic", "CAS", "FSR1", "nearest"};
     if (scaled || RenderHeightHandheld() != 720 || RenderHeightDocked() != 720)
-      REXLOG_INFO("[renut] internal resolution ({}, display docked {}, "
+      REXLOG_INFO("[renut] internal resolution ({}, display docked {}, output docked {} handheld {}, "
                   "{} upscale, not exact): {} composites scaled up for the HUD, {} drawn at the display's resolution, "
                   "{} depth targets scaled up for 3D drawn after the composite, {} draws testing a smaller depth "
-                  "target", heights, DisplayHeightDocked(),
-                  UpscaleFilter() ? "bicubic" : "bilinear", scaled, full, depth, kept);
+                  "target", heights, DisplayHeightDocked(), OutputHeightDocked(), OutputHeightHandheld(),
+                  kFilters[std::clamp(UpscaleFilter(), 0, 4)], scaled, full, depth, kept);
   }
   if (PushConstantsOn()) {
     REXLOG_INFO("[renut] pushed constants (banjo_deko3d_push_constants): {} draws, {:.1f} KB of float constants and "
@@ -2366,14 +2414,22 @@ int Deko3DCompileCore() {
   }
   return BackgroundCore();
 }
-int Deko3DCompilePriority() { return REXCVAR_GET(banjo_deko3d_compile_priority); }
+int Deko3DCompilePriority() {  // di-nx t52 (lp2-nx t69): di_shader_compile_priority first
+  const int di = REXCVAR_GET(di_shader_compile_priority);
+  return di > 0 ? di : REXCVAR_GET(banjo_deko3d_compile_priority);
+}
+bool Deko3DGameFastCompiles() { return REXCVAR_GET(di_shader_game_fast); }  // di-nx t52 (lp2-nx t69)
 bool Deko3DCompileWaitBoostOn() { return REXCVAR_GET(banjo_deko3d_compile_wait_boost); }
 bool Deko3DFastFirstCompileOn() { return REXCVAR_GET(banjo_deko3d_fast_first_compile); }  // port 56
 bool Deko3DAsyncCacheReadsOn() { return REXCVAR_GET(banjo_deko3d_async_cache_reads); }
 int Deko3DBackgroundCompileShare() {
+  if (REXCVAR_GET(di_shader_game_fast)) return 100;  // di-nx t52 (lp2-nx t69): no rests
   return std::clamp<int32_t>(REXCVAR_GET(banjo_deko3d_background_compile_share), 1, 100);
 }
 
+
+int Deko3DHoldCompileThreads() { return std::clamp<int32_t>(REXCVAR_GET(di_shader_threads_hold), 1, 3); }  // di-nx t52
+int Deko3DGameCompileThreads() { return std::clamp<int32_t>(REXCVAR_GET(di_shader_threads_game), 1, 3); }  // di-nx t52
 
 // (CountDepthFloatSampled: inline in the header since 2026-11-20)
 
@@ -2388,8 +2444,55 @@ void CountSmaa() {
 }
 int32_t RenderHeightHandheld() { return REXCVAR_GET(banjo_renut_render_height_handheld); }
 int32_t RenderHeightDocked() { return REXCVAR_GET(banjo_renut_render_height_docked); }
-int32_t DisplayHeightDocked() { return REXCVAR_GET(banjo_renut_display_height_docked); }
+// di-nx (2026-12-14, menu standard from XMOW): the OUTPUT heights as XMOW's QueryDisplayResolution checks them (sdk-g2
+// window_switch.cpp): only the menu's list, another value goes to the mode's own (1080 docked, 720 handheld). The
+// experimental sizes (1440 docked, 1080 handheld) are tried once: a swapchain that cannot be made at them (plume's
+// resize, present.cpp RebuildSwapChain -> NoteOutputResult(false)) refuses them until the next start, and the mode's own
+// size is used from the next frame.
+namespace {
+std::atomic<bool> g_output_1440_refused{false};       // docked 2560x1440
+std::atomic<bool> g_output_1080_hh_refused{false};    // handheld 1920x1080
+std::atomic<int> g_output_trial{0};                   // 1: docked 1440 asked of the swapchain, 2: handheld 1080
+}  // namespace
+int32_t OutputHeightDocked() {
+  const int32_t v = REXCVAR_GET(banjo_renut_display_height_docked);
+  if (v == 1440)
+    return g_output_1440_refused.load(std::memory_order_relaxed) ? 1080 : 1440;
+  switch (v) {
+    case 1080: case 900: case 720: case 612: case 540: case 480: case 360:
+      return v;
+    default:
+      return 1080;
+  }
+}
+int32_t OutputHeightHandheld() {
+  const int32_t v = REXCVAR_GET(di_display_height_handheld);
+  if (v == 1080)
+    return g_output_1080_hh_refused.load(std::memory_order_relaxed) ? 720 : 1080;
+  switch (v) {
+    case 720: case 612: case 540: case 480: case 360:
+      return v;
+    default:
+      return 720;
+  }
+}
+// The HUD's height (render_scale codes 0 and 2 only, surfaces.cpp): 1080 for a docked output of 900 and up (a 900 or
+// 1080 internal image is not halved to 720 first), else 720; handheld always 720, as before.
+int32_t DisplayHeightDocked() { return OutputHeightDocked() >= 900 ? 1080 : 720; }
+int32_t DisplayHeightHandheld() { return 720; }
+void NoteOutputRequested(bool docked, int32_t height) {
+  g_output_trial.store(docked && height == 1440 ? 1 : !docked && height == 1080 ? 2 : 0, std::memory_order_relaxed);
+}
+void NoteOutputResult(bool made) {
+  const int trial = g_output_trial.exchange(0, std::memory_order_relaxed);
+  if (made || !trial)
+    return;
+  (trial == 1 ? g_output_1440_refused : g_output_1080_hh_refused).store(true, std::memory_order_relaxed);
+  REXLOG_WARN("[renut] the {} output could not be made: back to {} until the next start",
+              trial == 1 ? "docked 2560x1440" : "handheld 1920x1080", trial == 1 ? "1920x1080" : "1280x720");
+}
 int UpscaleFilter() { return REXCVAR_GET(banjo_renut_upscale_filter); }
+int UpscaleSharpness() { return REXCVAR_GET(banjo_renut_upscale_sharpness); }  // di-nx (2026-12-14)
 bool HostMipsOn() {
   static const bool on = REXCVAR_GET(banjo_renut_host_mips);
   return on;
@@ -3198,9 +3301,10 @@ void BeforeDeviceDestroyed() {
 Latched g_latched;
 std::atomic<bool> g_latched_ready{false};
 
-void LatchTuning() {
-  static std::once_flag once;
-  std::call_once(once, [] {
+// di-nx (2026-12-13, from td-nx, the TESTS tab: di_bench.h): the body apart, so a test can latch the switches again
+// after it changes keys (plain stores of the cvars' values; the render thread reads the new ones from its next draw).
+static void LatchTuningBody() {
+  {
   g_latched.bool_spec = ::renut::gpu::UsesVulkanBindings() && EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_bool_spec));
   g_latched.tess_grid = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_tess_grid));
   g_latched.depth_only = EnhancementActive(EnhancementGroup::kNonCpu, REXCVAR_GET(banjo_gpu_depth_only));
@@ -3282,8 +3386,13 @@ void LatchTuning() {
   g_draw_switches.v[kDsTableOn] = REXCVAR_GET(renut_draw_switch_table) ? 1 : 0;  // pgr4-nx (A/B 544)
   g_latched.ready = true;  // banjo-nx (2026-11-20, batch #3): Latch() reads this one
   g_latched_ready.store(true, std::memory_order_release);
-  });
+  }
 }
+void LatchTuning() {
+  static std::once_flag once;
+  std::call_once(once, LatchTuningBody);
+}
+void RelatchTuning() { LatchTuningBody(); }
 
 }  // namespace banjo::renut_gpu
 

@@ -45,6 +45,8 @@ bool Deko3DVolumeAsArrayOn();  // sasrt_renut_deko3d_volume_as_array (sasrt-nx; 
 bool VsKillAndOn();  // banjo_deko3d_vs_kill_and (vivapinata-nx): constant 914 of the deko3d shaders
 bool ExportOnlyDrawsOn();  // banjo_renut_export_only_draws (vivapinata-nx)
 bool VertexFiniteOn();  // banjo_renut_vertex_finite (vivapinata-nx)
+bool VertexGpuFormatsOn();  // di_vertex_gpu_formats (di-nx, 2026-12-16, t38)
+bool VertexCensusOn();  // di_diag_vertex_census (di-nx, 2026-12-16, t38)
 bool VertexHalvesOnePassOn();  // renut_vertex_halves_one_pass (pgr4-nx, A/B 487)
 bool EdramClearOverlapOn();  // vivapinata_edram_clear_overlap (vivapinata-nx)
 bool DepthCoversColourOn();  // rr6_depth_covers_colour (rr6-nx)

@@ -21,6 +21,8 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+#include <chrono>
+#include <thread>
 
 #if REX_PLATFORM_MAC
 #include <sys/select.h>
@@ -66,6 +68,10 @@ REXCVAR_DEFINE_BOOL(net_overlapped_exact, true, "Kernel",
                     "fails, the two exports are stubs, the wait as it was)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(bool, mw3_xgi_session_info);  // kernel/xam/apps/xgi_app.cpp (port 528)
+
+REXCVAR_DEFINE_BOOL(net_select_empty_wait, true, "Kernel",
+                    "di-nx test 20: select() with every set empty waits out its timeout (capped at 100 ms) before "
+                    "WSAEINVAL, so the game's network/notify loop does not spin a core. Read at every call");
 
 namespace rex {
 namespace kernel {
@@ -1136,7 +1142,14 @@ i32 NetDll_select_entry(i32 caller, i32 nfds, ppc_ptr_t<x_fd_set> readfds,
   // di-nx (test 8): the game calls select with every set empty (count 0/0/0, timeout 20 ms) in a loop. Windows and the
   // 360 answer that at once with WSAEINVAL (the PC runs it millions of times per 10 s); libnx's BSD select with no
   // descriptors never returned, freezing the game's network/notify thread right after the autosave screen.
+  // di-nx (test 20): answered at once, that loop span ~190 000 times a second on the Switch (NetDll_select,
+  // WSAGetLastError, XNotifyGetNext and 4 XamUserGetSigninState each turn), burning a core. The game passes the
+  // timeout as its pause, so wait it out (capped at 100 ms) before the same WSAEINVAL answer.
   if (host_readfds.count + host_writefds.count + host_exceptfds.count == 0) {
+    if (REXCVAR_GET(net_select_empty_wait) && timeout_in) {
+      const int64_t us = std::min<int64_t>(int64_t(timeout.tv_sec) * 1000000 + timeout.tv_usec, 100000);
+      if (us > 0) std::this_thread::sleep_for(std::chrono::microseconds(us));
+    }
     XThread::SetLastError(0x2726);  // WSAEINVAL
     return -1;
   }

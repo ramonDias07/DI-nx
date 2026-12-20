@@ -29,6 +29,9 @@
 #include <vector>
 
 namespace plume {
+    // di-nx (2026-12-16, t38): 16-bit integer vertex attributes (R16G16[B16A16]_SINT/UINT) read as Sscaled/Uscaled
+    // (float(value), what a Xenos integer fetch gives a float4 input) when the renderer turns this on.
+    extern bool deko3dVertexInt16Scaled;
     // banjo-nx (2026-11-20): plume's atomic statistics bumps (Deko3DStats: binds, barriers, the GPU round's counts),
     // off when the renderer's report counts are (banjo_renut_draw_counts, log_level "off"). The plain per-list counts
     // (statDraws, statTexRuns...) stay.
@@ -1043,6 +1046,7 @@ namespace plume {
         bool refreshPipeline(Deko3DGraphicsPipeline *p, bool &changed);
         bool loadCode(const std::vector<uint8_t> &dksh, DkShader &shader, const char *what, uint32_t *vsInputs = nullptr);
         void compileWorker();
+        void compileHelper(int index);  // di-nx (t52, lp2-nx t68): an extra uam thread (holdCompileThreads / gameCompileThreads)
         void applyCompilePriority();
     };
 
@@ -1258,6 +1262,11 @@ namespace plume {
     // banjo-nx (2026-11-20): this thread waits (true) or no longer waits (false) for a pipeline a background thread builds
     // (Renut's render thread in TakePrebuilt): the blocking compiles skip the compile rest meanwhile. Calls in pairs.
     void Deko3DHurryCompiles(bool waiting);
+    // di-nx (t52, lp2-nx t68): a shader hold begins (true) or ends (false): the extra uam threads (holdCompileThreads)
+    // compile meanwhile. Calls in pairs.
+    void Deko3DCompileHold(bool on);
+    // di-nx (t52, lp2-nx t69): boost mode (FastLoad) is on now: the port's clock thread leaves the clocks alone meanwhile.
+    bool Deko3DCompileBoostActive();
     // banjo-nx (2026-11-01): the shader's GLSL is unpacked by 'loader' when it is needed instead of being kept (see
     // Deko3DGlslSource). The loader must give the same text every time.
     void Deko3DShaderSetGlslLoader(RenderShader *shader, std::function<std::string()> loader);
@@ -1453,6 +1462,14 @@ namespace plume {
         // is the game threads' own (0x3B), so a lower one for the uam thread is refused and it shared the core half
         // and half with them. 100: no rests.
         int backgroundCompileShare = 100;
+        // di-nx (t52, lp2-nx t68): uam threads in all (1-3) during a shader hold (Deko3DCompileHold) or while a draw waits
+        // for a compile, and in play.
+        int holdCompileThreads = 1;
+        int gameCompileThreads = 1;
+        // di-nx (t52, lp2-nx t69): read instead of compileWaitBoost when set (the menu changes it live).
+        bool (*compileWaitBoostLive)() = nullptr;
+        // di-nx (t52, lp2-nx t69): the extra uam threads also take the background compiles (not the cache reads).
+        bool helpersTakeBackground = false;
         // banjo-nx (2026-10-23, the user's request): boost mode (CPU 1785 MHz, GPU 76.8 MHz) while a drawing thread
         // waits for a compile, normal again as soon as it is done. Background compiles never boost.
         bool compileWaitBoost = false;
@@ -1549,6 +1566,11 @@ namespace plume {
         // its full barriers before and after the copy as pending ones (mergeBarriers): one with the pending barrier
         // before it, one with the next barrier after it (emitted before the next work or at the list's end).
         bool readbackMerge = false;
+        // di-nx (2026-12-17, t44, di_readback_no_l2): the barrier after an image-to-buffer readback waits for the copy
+        // but does not flush and drop the whole L2 (DkInvalidateFlags_L2Cache, ~14 a frame): the CPU reads those buffers
+        // only after the slot's fence, signalled with the cache flush (executeCommandLists), and GPU readers see the
+        // copy's writes through the L2.
+        bool readbackNoL2 = false;
         // sasrt-nx (2026-11-08, sasrt_gpu_data_cache_invalidate): a buffer barrier invalidates the shaders' global-data
         // and constant caches only (Maxwell 3D method 0x369 InvalidateShaderCaches, bits 4 and 12), not their
         // instruction cache (DkInvalidateFlags_Shader sets bit 0 as well): Deko3DDataInvalidate in the pending flags.

@@ -131,6 +131,10 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_stream_dump_vs, "", "Banjo/Renut",
                       "Diagnostic: log the vertex streams of draws with this vertex shader (hex hash): guest and "
                       "converted words of the first vertices ([streamdump], first 16 binds)");
 // Port 444 (2026-11-30; Theft4-NX's U12 / U13, the audit's F6): see LogPsConstants.
+REXCVAR_DEFINE_BOOL(di_diag_vs_census, false, "Renut",
+                    "Diagnostic (di-nx t35): the first draw of each vertex shader / target kind pair logs one \"[vscensus]\" "
+                    "line (vertex and pixel shader, target size, colour targets, depth, depth control), for the whole run. "
+                    "Does not change the draw path; off: one flag test per draw");
 REXCVAR_DEFINE_STRING(renut_diag_ps_constants, "", "Renut",
                       "Diagnostic: \"HASH:FIRST-LAST\" logs every 5 s the float constants FIRST..LAST (0-255) the draws "
                       "of pixel shader HASH (hex) read, as the game wrote them ([psconst]), then that shader's texture "
@@ -350,7 +354,8 @@ REXCVAR_DEFINE_BOOL(banjo_renut_whole_buffers, true, "Banjo/Enhancements",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // banjo-nx (2026-10-27, the user's request: #8, render resource objects). MeshObject, below.
 // banjo-nx (2026-10-27, the user's Phase A): render/draw.h DrawResources.
-REXCVAR_DEFINE_BOOL(banjo_renut_resource_objects, true, "Banjo/Enhancements",
+// di-nx t43: off (t42 log: 786 objects made, 0 texture slots answered by them: only their cost)
+REXCVAR_DEFINE_BOOL(banjo_renut_resource_objects, false, "Banjo/Enhancements",
                     "Renut's renderer (Phase A, Unleashed's model where N&B allows it): the recording threads resolve "
                     "each bound texture to an object (its header's address and words, made on first use) and take each "
                     "draw's index buffer header; the render thread's draws read one object a texture (its bind answer, "
@@ -539,6 +544,27 @@ REXCVAR_DEFINE_BOOL(banjo_renut_fast_draw_verify, false, "Banjo/Diagnostics",
                     "viewport, pipeline key) derived again and compared; a difference is logged and the derived value "
                     "used")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// di-nx (2026-12-16, t40; lp3-nx lp3_renut_resolve_copies of 2026-11-29, banco-tecnicas lp3/t46-resolves.md F1 + F4,
+// applied there at 3): resolve copies left out. DI's pscost frame: resolves 3.03 ms (6.37 Mpix, ~9.5 screens).
+REXCVAR_DEFINE_INT32(di_renut_resolve_copies, 3, "Banjo/Renut",
+                     "di-nx (from lp3-nx): resolve copies left out, a bitmask: 1 a whole clear through an EDRAM alias "
+                     "takes the image of a resolve left in it (no copy drawn first), 2 an overwritten hand-over is "
+                     "dropped instead of drawn first. 0: as before. Read at start")
+    .range(0, 3)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+inline int32_t DiResolveCopies() {
+  static const int32_t v = REXCVAR_GET(di_renut_resolve_copies);
+  return v;
+}
+// [di resolves] census: alias clears that took the image (F1), hand-overs dropped (F4), drops refused.
+std::atomic<uint64_t> g_di_rc_alias_take{0}, g_di_rc_dropped{0}, g_di_rc_refused{0};
+inline void DiRcLog(std::atomic<uint64_t> &c) {
+  const uint64_t n = c.fetch_add(1, std::memory_order_relaxed) + 1;
+  if ((n & 0x3FF) == 1)
+    RGPU_INFO("[di resolves] copies {}: alias clear takes {}, hand-overs dropped {}, drops refused {}",
+              DiResolveCopies(), g_di_rc_alias_take.load(std::memory_order_relaxed),
+              g_di_rc_dropped.load(std::memory_order_relaxed), g_di_rc_refused.load(std::memory_order_relaxed));
+}
 REXCVAR_DEFINE_BOOL(banjo_renut_lazy_resolve_mips, true, "Banjo/Enhancements",
                     "Renut's renderer (2026-10-28, from sa2-nx): a scaled colour resolve destination's host mip levels "
                     "(docked) made when a draw first samples it, not after every resolve into it. Same pixels")
@@ -4117,6 +4143,46 @@ uint32_t ShaderProfileLabel(const Targets &t, const ShaderRecord *ps, const Pipe
   labels.emplace(k, label);
   m = {k, label, true};
   return label;
+}
+
+// di-nx t35 (di_diag_vs_census): which vertex shaders draw only into shadow / depth targets over a whole run, so the
+// shadow-only invariant cut (tools/deko3d_glsl_opt.py, DI_SHADOW_NOINVARIANT*) can take more of them on proof.
+[[gnu::noinline, gnu::cold]] void VsCensusDrawLocked(const Targets &t, const ShaderRecord *ps, const ShaderRecord *vs,
+                                                   const PipelineKey &key) {
+  static uint64_t seen[16384];
+  static uint32_t count = 0;
+  const uint64_t vh = vs ? vs->hash : 0;
+  const uint64_t k = ((vh << 2) | (t.color_count ? 2u : 0u) | (t.depth ? 1u : 0u)) | 1ull << 63;
+  uint32_t i = uint32_t((k * 0x9E3779B97F4A7C15ull) >> 50);
+  for (;; i = (i + 1) & 16383u) {
+    if (seen[i] == k) return;
+    if (seen[i] == 0) break;
+  }
+  if (count >= 12000) return;
+  seen[i] = k;
+  ++count;
+  const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
+  REXLOG_INFO("[vscensus] vs {:016X} ps {:016X} {}x{} colors {} depth {} zc {:08X} mask {:04X} blend {:08X}", vh,
+              ps ? ps->hash : 0, first ? first->scale.Size(first->width) : 0,
+              first ? first->scale.Size(first->height) : 0, t.color_count, t.depth != nullptr ? 1 : 0,
+              key.depth_control, key.color_mask, key.blend_control[0]);
+}
+
+// di-nx t26 (di_diag_ps_cost): a mark before this draw in the captured frame, with its shaders, target and state.
+[[gnu::noinline, gnu::cold]] void PsCostMarkDrawLocked(VideoState &s, const Targets &t, const ShaderRecord *ps,
+                                                     const ShaderRecord *vs, const PipelineKey &key) {
+  const HostSurface *first = t.color_count ? t.colors[0] : t.depth;
+  gpu_profile::DrawCost d;
+  d.ps = ps ? ps->hash : 0;
+  d.vs = vs ? vs->hash : 0;
+  d.width = first ? first->scale.Size(first->width) : 0;
+  d.height = first ? first->scale.Size(first->height) : 0;
+  d.blend = key.blend_control[0];
+  d.depth_control = key.depth_control;
+  d.color_mask = key.color_mask;
+  d.color_count = uint8_t(t.color_count);
+  d.depth = t.depth != nullptr;
+  gpu_profile::MarkDraw(s, d);
 }
 
 // banjo-nx (2026-10-28, GPU block): 'depth_writes': the draw it binds for writes depth or stencil (a clear's binds do).
@@ -13977,6 +14043,8 @@ bool FindExportedStream(const GuestDevice &device, const DrawCall &call, const S
     const HostVertexElement &e = hs.elements[i];
     if (e.guest_offset % 4 || e.guest_offset + 4 > src.stride)
       return false;
+    if (e.conversion == ElementConversion::Copy32SetW1)  // di-nx (t41): the converter has no w = 1 copy: the CPU path
+      return false;
     const bool expand = e.conversion == ElementConversion::ExpandFloat;
     // As ConvertVertices: swapping the halves too is the endian mode ^ 3.
     const u32 endian = !expand && e.swap_halves ? src.endian ^ 3 : src.endian;
@@ -16173,6 +16241,31 @@ bool DrawLogFrameLocked(uint64_t frame) {
 // console says whether the game hands both renderers the same parameters. A spec that cannot be read: off, said once.
 void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, const SharedConstants &sc,
                     const TextureFetch *fetches, const GuestDevice &device) {
+  // di-nx t33 (loading art black): "census" logs each new (pixel shader, slot, header address) once, with the
+  // fetch's base and size, so the log says which draw (if any) samples the act1a_load_* headers (40BA00xx).
+  static const bool census = REXCVAR_GET(renut_diag_ps_constants) == "census";
+  if (census) {
+    if (!ps || !ps->entry || !fetches)
+      return;
+    static std::unordered_set<uint64_t> seen;
+    static u32 lines = 0;
+    for (u32 bits = ps->entry->textureFetchMask; bits && lines < 4000; bits &= bits - 1) {
+      const u32 r = u32(std::countr_zero(bits));
+      if (r >= d3d::kTextureFetchSlots)
+        break;
+      const u32 header = device.U32(d3d::kDeviceOffsetTextures + r * 4);
+      const uint64_t key = (ps->hash * 0x9E3779B97F4A7C15ull) ^ (uint64_t(r) << 32) ^ header;
+      if (!seen.insert(key).second)
+        continue;
+      ++lines;
+      const TextureFetch &f = fetches[r];
+      u32 w = 0, h = 0, d = 0;
+      f.Size(w, h, d);
+      RGPU_INFO("[texcensus] ps {:016X} t{} header {:08X} base {:08X} fmt {} {}x{}", ps->hash, r, header,
+                f.BasePage() << 12, u32(f.Format()), w, h);
+    }
+    return;
+  }
   struct Spec {
     uint64_t hash = 0;
     u32 first = 0, last = 0;
@@ -16228,6 +16321,24 @@ void LogPsConstants(const ShaderRecord *ps, const FloatConstants &constants, con
                        f.ExpAdjust(), (f.dword[0] >> 2) & 0xFF, sc.texture_indices[0][r], sc.sampler_indices[r]);
   }
   RGPU_INFO("[pstex] ps {:016X}:{}", spec.hash, tex);
+  // di-nx t24 (loading art black): the guest's own texture header words (0x34 bytes) next to the fetch the device
+  // holds, to see whether the header in memory says a bigger size than the 4x4 the draw samples.
+  static u8 *const membase = REX_KERNEL_MEMORY()->virtual_membase();
+  for (u32 bits = ps->entry->textureFetchMask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    if (r >= d3d::kTextureFetchSlots)
+      break;
+    const u32 hdr = device.U32(d3d::kDeviceOffsetTextures + r * 4);
+    if (!hdr || hdr >= 0xF0000000u)
+      continue;
+    std::string words;
+    for (u32 i = 0; i < 13; ++i) {
+      u32 w;
+      std::memcpy(&w, membase + hdr + 4 * i, 4);
+      words += fmt::format(" {:08X}", __builtin_bswap32(w));
+    }
+    RGPU_INFO("[pshdr] ps {:016X} t{} header {:08X}:{}", spec.hash, r, hdr, words);
+  }
 }
 
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
@@ -19571,6 +19682,11 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     else if (ProfileMarkKeptOn() && !gpu_profile::FrameDiagActive())
       gpu_profile::Mark(s, f.profile_label);  // pgr4-nx (A/B 571): BindTargets' mark (its label), without the bind
     gpu_profile::CountDraw(s, f.profile_label);
+    if (gpu_profile::PsCostActive()) [[unlikely]]
+      PsCostMarkDrawLocked(s, targets, ps, vs, *f.kp);  // di-nx t26 (di_diag_ps_cost)
+    static const bool vs_census = REXCVAR_GET(di_diag_vs_census);
+    if (vs_census) [[unlikely]]
+      VsCensusDrawLocked(targets, ps, vs, *f.kp);  // di-nx t35 (di_diag_vs_census)
   }
   EdramStencilNoteDrawLocked(targets, f.kp_hot.color_count, f.kp_hot.color_mask, f.kp_hot.depth_control,
                              f.kp_hot.stencil_ref_mask);  // port 550 (renut_edram_stencil); pgr4-nx: the hot fields
@@ -24028,6 +24144,11 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (per_shader)
       gpu_profile::Mark(s, label);
     gpu_profile::CountDraw(s, label);
+    if (gpu_profile::PsCostActive()) [[unlikely]]
+      PsCostMarkDrawLocked(s, targets, ps, vs, key);  // di-nx t26 (di_diag_ps_cost)
+    static const bool vs_census = REXCVAR_GET(di_diag_vs_census);
+    if (vs_census) [[unlikely]]
+      VsCensusDrawLocked(targets, ps, vs, key);  // di-nx t35 (di_diag_vs_census)
   }
   if (diag_capture) [[unlikely]] {
     const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
@@ -24210,7 +24331,8 @@ void QueueSmallReadbackLocked(VideoState &s, HostTexture *dest) {
     return;
   plume::RenderBuffer *&buffer = g_small_readback_buffer[s.frame];
   if (!buffer)
-    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kSmallReadbackStride * kSmallReadbackCount))
+    buffer = s.device->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(kSmallReadbackStride * kSmallReadbackCount,
+                                                                         plume::RenderBufferFlag::HOST_CACHED))
                  .release();
   if (!buffer)
     return;
@@ -24232,7 +24354,9 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_small_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kSmallReadbackStride) * kSmallReadbackCount);
+  // di-nx (2026-12-16, t37): CPU-cached buffer (HOST_CACHED, as the memexport readback): map drops only the entries'
+  // lines; the texels were read from uncached memory a load at a time before.
+  const plume::RenderRange range(0, uint64_t(kSmallReadbackStride) * list.size());
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const SmallReadback &r : list) {
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
@@ -24276,7 +24400,9 @@ void CompleteSmallReadbacksLocked(uint32_t slot) {
 // has them, the level's tiling and byte order. Port 394's ssasr_resolve_readback_small (level 0, at most 16x16, at 1x)
 // takes what this one leaves (another format, multisampled). Hardened: nothing written past the level's storage or the
 // guest's physical memory; 16 a frame. nier_resolve_level_readback = false: as before.
-REXCVAR_DEFINE_BOOL(nier_resolve_level_readback, true, "Renut",
+// di-nx (t45, 2026-12-17): default false. Tested on the Switch: brightness/exposure unchanged, GPU 28.45 ms against
+// 28.8-29.0 (t44), render 13.5 against 15-16 ms; about 14 readbacks and ~40 full barriers a frame less.
+REXCVAR_DEFINE_BOOL(nier_resolve_level_readback, false, "Renut",
                     "A colour resolve of at most 16 KB into an 8_8_8_8 texture, at any level, is also copied from its "
                     "target back to guest memory when its frame's GPU work is done, where the game's CPU reads it (an "
                     "exposure's luminance pyramid; nier-nx). false: kept on the host only (the 8x8 small readback of "
@@ -24342,7 +24468,7 @@ bool QueueLevelReadbackLocked(VideoState &s, HostSurface *surface, HostTexture *
   if (!buffer)
     buffer = s.device
                  ->createBuffer(plume::RenderBufferDesc::ReadbackBuffer(uint64_t(kLevelReadbackStride) *
-                                                                        kLevelReadbackCount))
+                                                                        kLevelReadbackCount, plume::RenderBufferFlag::HOST_CACHED))
                  .release();
   if (!buffer)
     return false;
@@ -24371,9 +24497,15 @@ void CompleteLevelReadbacksLocked(uint32_t slot) {
   if (list.empty())
     return;
   plume::RenderBuffer *buffer = g_level_readback_buffer[slot];
-  const plume::RenderRange range(0, uint64_t(kLevelReadbackStride) * kLevelReadbackCount);
+  // di-nx (2026-12-16, t37; the t36 CPU profile: 41 % of the render thread's samples on the texel loads here): a
+  // CPU-cached buffer (HOST_CACHED, as the memexport readback) and each entry's rows dropped from the cache when it is
+  // read (map(range): dc civac), not the whole 2 MB; before, every texel was an uncached load.
+  const plume::RenderRange range(0, 0);
   if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
     for (const LevelReadback &r : list) {
+      const plume::RenderRange rows(r.offset, r.offset + uint64_t(r.host_height) * kLevelReadbackSide *
+                                                         LevelReadbackTexelBytes(r.format));
+      buffer->map(0, &rows);
       u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa);
       if (!guest)
         continue;
@@ -25983,6 +26115,13 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
         std::min(rect.left, int32_t(alias->width)), std::min(rect.top, int32_t(alias->height)),
         std::min(rect.right, int32_t(alias->width)), std::min(rect.bottom, int32_t(alias->height)));
     const uint64_t prev_bound_serial = alias->bound_serial;
+    // di-nx (2026-12-16, t40, di_renut_resolve_copies bit 1; lp3-nx F1): a resolve left in this alias's image is not
+    // drawn out before this whole clear: DepthHandOverBeforeBindLocked takes only a whole clear with the handed
+    // generation and writes (the destination takes the image) and draws out every other holder, as for the main target.
+    if (alias->handed && (DiResolveCopies() & 1)) [[unlikely]] {
+      DepthHandOverBeforeBindLocked(alias, &alias_rect, 1u);
+      DiRcLog(g_di_rc_alias_take);
+    }
     if (alias_rect.right <= alias_rect.left || alias_rect.bottom <= alias_rect.top || !BindTargets(a))
       continue;
     if (aliases_32bpp)
@@ -29244,6 +29383,26 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
                })) {
       // Port 507 (gears_fused_fp10_resolve, off): a 2_10_10_10 view whose newer 7e3 view is encoded straight into dest
       // below is not carried first (never while a frame capture records the carried source).
+      // di-nx (2026-12-16, t40, di_renut_resolve_copies bit 2; lp3-nx F4): this destination holds an earlier resolve of
+      // this same source, left out of the image, and this resolve overwrites it whole (level 0, slice 0, no offset, 2D,
+      // the copy drawable): that content is replaced and nothing runs in between, so it is dropped instead of being
+      // drawn out first by SyncColorViewLocked. The signature is cleared so the resolve below is not skipped.
+      if ((DiResolveCopies() & 2) && dest->handed_from == surface && dest_level == 0 && dest_slice == 0) [[unlikely]] {
+        ClearRect pre;
+        const i32 keep_x = dest_x, keep_y = dest_y;  // fit clamps them
+        const bool pre_fits = fit(dest, pre);
+        const bool at_origin = dest_x == 0 && dest_y == 0;
+        dest_x = keep_x;
+        dest_y = keep_y;
+        if (pre_fits && at_origin && pre.x2 - pre.x1 >= int32_t(dest->width) && pre.y2 - pre.y1 >= int32_t(dest->height) &&
+            dest->dimension == TextureDimension::Tex2D && !dest->stacked && ResolveCopyPossible(surface, dest)) {
+          UnhandLocked(*dest);
+          dest->resolve_signature = 0;
+          DiRcLog(g_di_rc_dropped);
+        } else {
+          DiRcLog(g_di_rc_refused);
+        }
+      }
       HostSurface *fused_from = S4CaptureActive() ? nullptr : FusedEncodeSourceLocked(surface, dest, dest_level, dest_slice);
       if (!fused_from)
         SyncColorViewLocked(surface);  // halo3-nx (2026-11-03)

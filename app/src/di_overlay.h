@@ -21,8 +21,10 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "imgui.h"
+#include "di_bench.h"  // di-nx (2026-12-13, from td-nx): the TESTS tab's runner (its tick and its line in the corner)
 #include "renut_engine/gpu/banjo_renut_deko3d.h"  // CompilesInFlight (lp3-nx fbdc2a23, the shader notice)
 #include "renut_engine/overlays/app_imgui.h"       // AppImGuiReady (port 66)
+#include "renut_engine/gpu/backend/render_thread.h"  // ShaderHoldLeft (di-nx t52, shader hold from lp2-nx)
 
 REXCVAR_DECLARE(bool, di_show_fps);           // game_menu.cpp
 REXCVAR_DECLARE(int32_t, di_overlay_corner);  // game_menu.cpp
@@ -46,18 +48,29 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
 
   // Cheap: called by the drawer at every pump tick (not always: the drawer stops at the first dialog that wants one, so
   // OnDraw updates the notice too). While false the drawer builds no ImGui frame at all.
-  bool WantsFrame() const override { return REXCVAR_GET(di_show_fps) || UpdateNotice(); }
+  bool WantsFrame() const override {
+    di::bench::Tick();  // di-nx (2026-12-13, from td-nx): the test's steps go on while the overlay draws nothing else
+    return REXCVAR_GET(di_show_fps) || UpdateNotice() || di::bench::Showing() || Holding();
+  }
 
  protected:
   void OnDraw(ImGuiIO& io) override {
     const bool fps_on = REXCVAR_GET(di_show_fps);
     const bool notice = UpdateNotice();
-    if (!fps_on && !notice) {
+    di::bench::Tick();
+    const bool bench = di::bench::Showing();
+    const bool hold = Holding();
+    if (!fps_on && !notice && !bench && !hold) {
       have_ = false;  // a new baseline next time
       return;
     }
     if (!AppImGuiReady()) return;
     if (menu_open_ && menu_open_()) return;  // the game menu is up (or closing): nothing in the corner
+    // di-nx t52 (lp2-nx t31): while the game thread waits in the shader hold, the last presented frame (often a half-drawn
+    // transition) stays up; black in its place, under the notice. The hold is a loading pause.
+    if (hold)
+      ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), io.DisplaySize, IM_COL32(0, 0, 0, 255));
+    if (!fps_on && !notice && !bench) return;
     Sample();
     if (!logged_) {
       logged_ = true;
@@ -66,6 +79,12 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
     }
 
     const float scale = std::max(1.0f, io.DisplaySize.y / 720.0f);
+    // di-nx t52 (lp2-nx t71, the user: the hold's notice in the middle of the screen with a countdown): larger, with the
+    // shaders left and an estimate of the seconds left (HoldEta). The corner keeps the FPS line, the test line and the
+    // in-game notice.
+    const bool centred = notice && notice_ == Notice::kHolding;
+    if (centred) DrawHoldNotice(io, scale);
+    if (!fps_on && !bench && (!notice || centred)) return;
     const float margin = 8.0f * scale;
     const int corner = std::clamp(int(REXCVAR_GET(di_overlay_corner)), 0, 3);
     const bool right = (corner & 1) != 0, bottom = (corner & 2) != 0;
@@ -99,7 +118,13 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
           OutlinedText(col, line, o);
         }
       }
-      if (notice) {  // under the FPS line when both are on; alone, in the same corner
+      if (bench) {  // di-nx (2026-12-13, from td-nx): the TESTS tab's test, its step and time (di_bench.h)
+        char line2[128];
+        di::bench::Line(line, sizeof(line), line2, sizeof(line2));
+        OutlinedText(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), line, o);
+        if (line2[0]) OutlinedText(ImVec4(0.4f, 0.8f, 1.0f, 1.0f), line2, o);
+      }
+      if (notice && !centred) {  // under the FPS line when both are on; alone, in the same corner
         if (notice_ == Notice::kCompiling) {
           std::snprintf(line, sizeof(line), "NEW SHADERS: COMPILING %d - PRESS START (PAUSE) TO LET THEM FINISH",
                         notice_n_);
@@ -116,9 +141,12 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
 
  private:
   using Clock = std::chrono::steady_clock;
-  enum class Notice { kOff, kCompiling, kDone };
+  enum class Notice { kOff, kCompiling, kDone, kHolding };
+  mutable bool hold_compiling_ = false;  // di-nx t54: this hold compiled new shaders (else cache only)  // kHolding: di-nx t52 (shader hold)
 
   static double Seconds(Clock::duration d) { return std::chrono::duration<double>(d).count(); }
+  // di-nx t52 (lp2-nx t31): the game thread is held (render_thread.cpp ShaderHold), compiles or not.
+  static bool Holding() { return renut::gpu::render_thread::ShaderHoldLeft() >= 0; }
 
   // lp3-nx (2026-11-28, the user: no background): the text in black at four offsets, then in its colour, at the
   // cursor; the cursor then moves on as after ImGui::Text. Uses the window's current font and size (PushFont above).
@@ -134,6 +162,63 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
     ImGui::Dummy(ImGui::CalcTextSize(text));
   }
 
+  // di-nx t52 (lp2-nx t71): the hold's notice, centred, two lines (title; left and time). UI thread only.
+  void DrawHoldNotice(ImGuiIO& io, float scale) {
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.5f));
+    ImGui::PushFont(nullptr, 30.0f * scale);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, 6.0f * scale));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 8.0f * scale));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoBackground;
+    const float o = std::max(1.0f, std::floor(scale * 1.5f + 0.5f));
+    char line[96];
+    if (ImGui::Begin("##di_hold_notice", nullptr, flags)) {
+      CentredLine(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), hold_compiling_ ? "COMPILING NEW SHADERS" : "LOADING SHADERS", o);
+      if (eta_shown_ >= 0)
+        std::snprintf(line, sizeof(line), "%d left  -  about %d s", notice_n_, eta_shown_);
+      else
+        std::snprintf(line, sizeof(line), "%d left  -  estimating time...", notice_n_);
+      CentredLine(ImVec4(0.95f, 0.95f, 0.95f, 1.0f), line, o);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+    ImGui::PopFont();
+  }
+
+  // One line centred in the window's width (the title is the widest, so the window takes its size).
+  static void CentredLine(const ImVec4& colour, const char* text, float o) {
+    const float avail = ImGui::GetContentRegionAvail().x, w = ImGui::CalcTextSize(text).x;
+    if (avail > w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - w) * 0.5f);
+    OutlinedText(colour, text, o);
+  }
+
+  // di-nx t52 (lp2-nx t71): the hold's time left. Every drop of the count is work done (a rise is new work, not counted); the rate
+  // is the work done since the hold began over its time; the estimate shows after 1 s with work done, and the number
+  // shown only goes down (one step a second) unless the new estimate is 50% higher (a burst of new shaders).
+  void HoldEta(int held, Clock::time_point now) const {
+    if (hold_prev_n_ >= 0 && held < hold_prev_n_) hold_done_ += hold_prev_n_ - held;
+    hold_prev_n_ = held;
+    const double el = Seconds(now - notice_since_);
+    if (el < 1.0 || hold_done_ <= 0) return;
+    const double eta = double(held) / (double(hold_done_) / el);
+    const int want = std::max(1, int(std::ceil(eta)));
+    if (eta_shown_ < 0 || want * 2 > eta_shown_ * 3) {
+      eta_shown_ = want;
+      eta_at_ = now;
+      if (eta_first_ < 0) eta_first_ = want, eta_first_el_ = el;
+    } else if (want < eta_shown_ && Seconds(now - eta_at_) >= 1.0) {
+      eta_shown_ = std::max(want, eta_shown_ - std::max(1, int(Seconds(now - eta_at_))));
+      eta_at_ = now;
+    } else if (Seconds(now - eta_at_) >= 1.0 && eta_shown_ > 1 && want <= eta_shown_) {
+      eta_shown_ -= 1;  // the clock keeps running while the estimate holds
+      eta_at_ = now;
+    }
+  }
+
   // lp3-nx (2026-11-28, the shader notice): UI thread only (WantsFrame and OnDraw). True while the notice has something
   // to show: compiles in flight, or DONE for kNoticeDoneS after the last one. Off: one cvar read and one relaxed load.
   // di-nx (2026-12-11): lp3-nx's t38 render-thread build count (bb70a15c, RenderBuildsInFlight) is not here: di-nx's
@@ -142,6 +227,31 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
     if (!REXCVAR_GET(di_shader_notice)) {
       notice_ = Notice::kOff;
       return false;
+    }
+    // di-nx t52 (lp2-nx 2026-12-05 / t31, shader hold): the game thread is held at its frame boundary; the notice shows the
+    // hold's count (pipelines queued plus compiles) instead of the compiling text. di-nx t54 (the user 18/12: a black
+    // screen with no notice in the loading): a hold of cached shaders only shows too, titled LOADING SHADERS.
+    if (const int held = renut::gpu::render_thread::ShaderHoldLeft(); held >= 0) {
+      const Clock::time_point now = Clock::now();
+      if (notice_ != Notice::kHolding) hold_compiling_ = false;
+      if (renut::gpu::render_thread::ShaderHoldCompiling()) hold_compiling_ = true;
+      if (notice_ != Notice::kHolding) {
+        notice_ = Notice::kHolding;
+        notice_since_ = notice_n_at_ = now;
+        notice_n_ = notice_peak_ = held;
+        hold_prev_n_ = held;  // a new estimate per hold
+        hold_done_ = 0;
+        eta_shown_ = eta_first_ = -1;
+        eta_first_el_ = 0.0;
+      } else {
+        HoldEta(held, now);
+        notice_peak_ = std::max(notice_peak_, held);
+        if (Seconds(now - notice_n_at_) >= kNoticeRefreshS) {
+          notice_n_ = held;
+          notice_n_at_ = now;
+        }
+      }
+      return true;
     }
     const int n = banjo::renut_gpu::deko3d::CompilesInFlight();
     if (n > 0) {
@@ -163,8 +273,14 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
       }
       return true;
     }
-    if (notice_ == Notice::kCompiling) {
+    if (notice_ == Notice::kCompiling || notice_ == Notice::kHolding) {
       const Clock::time_point now = Clock::now();
+      if (notice_ == Notice::kHolding && notice_logs_ < 200) {  // di-nx t52 (lp2-nx t71): how good the countdown was
+        ++notice_logs_;
+        REXLOG_INFO("[DI overlay] hold countdown: first estimate {} s at {:.1f} s (real left then {:.1f} s); hold {:.1f} "
+                    "s, {} done, at most {} waiting", eta_first_, eta_first_el_,
+                    Seconds(now - notice_since_) - eta_first_el_, Seconds(now - notice_since_), hold_done_, notice_peak_);
+      }
       notice_ = Notice::kDone;
       notice_done_at_ = now;
       if (notice_logs_ < 200) {
@@ -212,6 +328,10 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
   mutable Notice notice_ = Notice::kOff;
   mutable Clock::time_point notice_since_{}, notice_n_at_{}, notice_done_at_{};
   mutable int notice_n_ = 0, notice_peak_ = 0, notice_logs_ = 0;
+  // di-nx t52 (lp2-nx t71): the hold's countdown (HoldEta).
+  mutable int hold_prev_n_ = -1, hold_done_ = 0, eta_shown_ = -1, eta_first_ = -1;
+  mutable double eta_first_el_ = 0.0;
+  mutable Clock::time_point eta_at_{};
 };
 
 }  // namespace di::overlay

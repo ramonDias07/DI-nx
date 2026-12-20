@@ -3,6 +3,7 @@
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx's GPU rounds (port 49): PlainFetchesOn reads item 2
 
 #include <mutex>
+namespace plume { extern bool deko3dVertexInt16Scaled; }  // di-nx (t38): thirdparty/plume/plume_deko3d.h
 #include <rex/cvar.h>
 
 // rr6-nx (2026-11-05, 44466322; proved on the console: 3,179,991 -> 3,413,348 samples passed in a frame against the
@@ -131,6 +132,15 @@ REXCVAR_DEFINE_BOOL(banjo_renut_vertex_finite, true, "Banjo/Enhancements",
                     "From vivapinata-nx: single 32-bit float vertex elements have infinities and NaNs made the largest "
                     "finite value: on the Xenos 0 times anything is 0, so they make no NaN there. Off, as Renut had it "
                     "(Viva Pinata's distant creatures draw dark)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// di-nx (2026-12-16, t38): see VertexGpuFormatsOn.
+REXCVAR_DEFINE_BOOL(di_vertex_gpu_formats, true, "Renut",
+                    "di-nx: 16-bit integer vertex elements (SHORT2/SHORT4 and unsigned) are read by the GPU as scaled "
+                    "integers and 2_10_10_10 unsigned normalised ones as 10_10_10_2 UNORM, instead of being expanded to "
+                    "four floats on the CPU at every conversion. The same values. false: the CPU expansion")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(di_diag_vertex_census, false, "Renut",
+                    "di-nx diagnostic: every 10 s, the vertices still expanded on the CPU by format, mode and swizzle")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // pgr4-nx (2026-12-07): see VertexHalvesOnePassOn.
 REXCVAR_DEFINE_BOOL(renut_vertex_halves_one_pass, true, "Renut",
@@ -520,6 +530,19 @@ extern int g_ab_off_plain;  // banjo_renut_tuning.h's (the in-run A/B's word)
 // pgr4-nx (2026-12-07, the census for phase 7: Ryujinx's menus convert ~80 % of their dynamic vertex bytes through one
 // layout whose every element swaps its 16-bit halves): ConvertVertices' one pass for a stream whose elements all swap
 // their halves (render/vertex_format.cpp). In-run A/B target 487.
+// di-nx (2026-12-16, t38): the vertex formats the deko3d input assembler decodes itself (render/vertex_format.cpp).
+bool VertexGpuFormatsOn() {
+  static const bool on = [] {
+    const bool v = REXCVAR_GET(di_vertex_gpu_formats);
+    plume::deko3dVertexInt16Scaled = v;  // set before any layout using it exists
+    return v;
+  }();
+  return on;
+}
+bool VertexCensusOn() {
+  static const bool on = REXCVAR_GET(di_diag_vertex_census);
+  return on;
+}
 bool VertexHalvesOnePassOn() {
   static const bool on = REXCVAR_GET(renut_vertex_halves_one_pass);
   return on && g_ab_off_plain != 487;  // A/B 487

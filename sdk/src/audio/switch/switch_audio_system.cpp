@@ -379,6 +379,12 @@ void SwitchAudioSystem::StopOutput() {
 // Port 542 (wwe2k14-nx v1.0.1, its 0906b13f; hardened): a run of exact-silence frames between frames with sound,
 // up to 48 frames (256 ms; longer is taken as intended silence), counted in perf ids 33 (frames) and 34 (gaps). A host
 // underrun (already counted as a request without data) or no client at all is not a guest-side gap and ends the run.
+// di-nx (t52, from lp2-nx 2026-12-08 t37): while the shader hold freezes the game (render_thread.cpp ShaderHold), the
+// guest's sound is not consumed: silence goes out and the clients wait (a skipped scene's sound does not go on under
+// the black screen). Set by the render thread.
+std::atomic<bool> g_output_hold{false};
+void SetOutputHold(bool on) { g_output_hold.store(on, std::memory_order_relaxed); }
+
 static void NoteGuestGap(bool& last_frame_sounding, uint32_t& gap_frames, const float* frame, bool not_the_guest) {
   if (not_the_guest) {
     last_frame_sounding = false;
@@ -421,7 +427,7 @@ void SwitchAudioSystem::FillAndAppend(size_t buffer_index) {
     output.last_frame_sounding = false;
     output.gap_frames = 0;
   }
-  {
+  if (!g_output_hold.load(std::memory_order_relaxed)) {  // di-nx t52 (lp2-nx t37)
     std::lock_guard<std::mutex> guard(drivers_mutex_);
     for (uint32_t frame = 0; frame < kFramesPerBuffer; ++frame) {
       float* out = output.mix.data() + frame * SwitchAudioDriver::kChannelSamples * 2;
@@ -528,6 +534,8 @@ void SwitchAudioSystem::RetryUnappended() {
 }
 
 void SwitchAudioSystem::PumpTick() {
+  if (g_output_hold.load(std::memory_order_relaxed))
+    return;  // di-nx t52 (lp2-nx t37): no frame asked (nor dropped as "audout stopped") while the hold has the sound waiting
   std::lock_guard<std::mutex> guard(drivers_mutex_);
   for (SwitchAudioDriver* driver : drivers_) {
     // blur-nx (2026-11-13, M-43): a tick asks for frames_per_tick frames (two every 10.7 ms with

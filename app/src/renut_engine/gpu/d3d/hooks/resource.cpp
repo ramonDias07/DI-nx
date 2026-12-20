@@ -76,6 +76,12 @@ REXCVAR_DEFINE_BOOL(ilomilo_physical_census, false, "Nuts&Bolts/Debug",
                     "Diagnostic: every 10 s, the D3D physical allocations still live, by size and the game's caller "
                     "(a leak's caller grows)");
 
+// di-nx (2026-12-14, loading screen art black: the loading quad samples a 4x4 k_8_8_8_8 texture where the art's
+// data is): every D3DDevice_CreateTexture / D3D_SetTextureHeader call, with the game's arguments, its caller (LR),
+// the header and the size the header ends up with. Read at every call; at most 6000 lines a boot.
+REXCVAR_DEFINE_BOOL(di_diag_texture_create, false, "Renut/Debug",
+                    "Diagnostic: log every texture header the game creates or sets (size, format, caller, header)");
+
 namespace {
 
 namespace census {
@@ -1705,6 +1711,26 @@ void SetTextureHeader(u32 type, u32 width, u32 height, u32 depth, u32 levels, u3
   mip_size = mips;
 }
 
+// di-nx (2026-12-14): di_diag_texture_create's line (see the cvar).
+void LogTextureCreate(const char *what, u32 type, u32 width, u32 height, u32 depth, u32 levels, u32 usage,
+                      u32 format, u32 packing, u32 header) {
+  if (!REXCVAR_GET(di_diag_texture_create) || !header)
+    return;
+  static std::atomic<u32> lines{0};
+  if (lines.fetch_add(1, std::memory_order_relaxed) >= 6000)
+    return;
+  const auto *ctx = rex::runtime::current_ppc_context();
+  const u32 caller = ctx ? u32(ctx->lr) : 0u;
+  u32 w = 0, h = 0, d = 0;
+  TextureDimensions(header, w, h, d);
+  const auto *t = GuestPtr<const be_u32>(header);
+  RGPU_WARN("[texcreate] {} caller {:08X} header {:08X}: asked {}x{}x{} levels {} usage {:X} format {:08X} type {:X} "
+            "packing {} -> header size {}x{}x{}, base {:08X}, fetch {:08X} {:08X} {:08X} {:08X} {:08X} {:08X}",
+            what, caller, header, width, height, depth, levels, usage, format, type, packing, w, h, d,
+            t ? (u32(t[8]) & ~0xFFFu) : 0u, t ? u32(t[7]) : 0u, t ? u32(t[8]) : 0u, t ? u32(t[9]) : 0u,
+            t ? u32(t[10]) : 0u, t ? u32(t[11]) : 0u, t ? u32(t[12]) : 0u);
+}
+
 // D3DBaseTexture *D3DDevice_CreateTexture(UINT Width, UINT Height, UINT Depth,
 //     UINT Levels, DWORD Usage, D3DFORMAT, D3DPOOL, D3DRESOURCETYPE) [0x8263EA68]
 u32 D3DDevice_CreateTexture_hook(u32 width, u32 height, u32 depth, u32 levels, u32 usage,
@@ -1736,6 +1762,7 @@ u32 D3DDevice_CreateTexture_hook(u32 width, u32 height, u32 depth, u32 levels, u
   t[12] = (mips & ~0xFFFu) | (u32(t[12]) & 0xFFFu);
   if (UnleashedCensusOn())
     NoteHookResource(header, 3);  // banjo-nx (2026-10-26)
+  LogTextureCreate("CreateTexture", type, width, height, depth, levels, usage, format, 2, header);
   return header;
 }
 
@@ -1830,6 +1857,7 @@ void SetTextureHeader_hook(u32 type, u32 width, u32 height, u32 depth, u32 level
   u32 b = 0, m = 0;
   SetTextureHeader(type, width, height, depth, levels, usage, format, packing, border, exp_adjust,
                    pitch, texture, b, m);
+  LogTextureCreate("SetTextureHeader", type, width, height, depth, levels, usage, format, packing, texture);
   if (base_size)
     *base_size = b;
   if (mip_size)

@@ -2132,3 +2132,8 @@ bool Video::UploadRGBA8Locked(plume::RenderTexture *texture, uint32_t width, uin
 }
 
 } // namespace renut::gpu
+
+namespace renut::gpu {
+// di-nx (2026-12-17, t43): the guest D3D device for cpu/di_lzma_diag.cpp (that target has no plume include path).
+uint32_t DiGuestDeviceVa() { return Video::GuestDevice(); }
+} // namespace renut::gpu

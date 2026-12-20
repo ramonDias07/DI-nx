@@ -246,14 +246,26 @@ set(RENUT_SOURCES
     src/me/banjo_renderdoc.cpp
     # On/off switches and the startup summary of every performance enhancement (src/cpu/banjo_enhancements.h).
     src/cpu/banjo_enhancements.cpp
-    # di-nx: gameplay crash guard of test 9 (bad pointer in the game's state apply).
-    src/cpu/di_state_guard.cpp
     # sa2-nx's CPU rounds: the PC side of the post-codegen self-checks and the censuses (empty on the Switch), and
     # the start-up check of every instruction form that only one processor has.
     src/cpu/banjo_codegen_checks.cpp
     src/cpu/banjo_forms_selfcheck.cpp
     # blur-nx (2026-11-11, port 90): timings of a few processor forms at boot (blur_microbench, off).
     src/cpu/blur_microbench.cpp
+    # di-nx (2026-12-15, t28): the loading art's LZMA decoder log (di_diag_lzma, off).
+    src/cpu/di_lzma_diag.cpp
+    # di-nx (2026-12-17, t44): full barrier before the game's job wake-up (lost wake-up freeze, di_jobs_fence).
+    src/cpu/di_jobs_fence.cpp
+    # di-nx (2026-12-17, t45): longer dissolve of the small plants (di_foliage_fade).
+    src/cpu/di_foliage_fade.cpp
+    # t46: farther mesh LOD / visibility / material-LOD switches (di_lod_distance_scale).
+    src/cpu/di_lod_distance.cpp
+    # t47: the game's camera motion blur as a menu option (di_motion_blur Off / Half / Game: the pak opened for Data2.pak).
+    src/cpu/di_motion_blur.cpp
+    # t48: the game's zlib inflate_fast (sub_82770840, 10.6% of the main thread in t47) as native code (di_native_inflate).
+    src/cpu/di_native_inflate.cpp
+    # t49: the game's memcpy (sub_830238B0) and memset (sub_83024750) in native code (di_native_mem).
+    src/cpu/di_native_mem.cpp
     # di-nx: the native copies of hot game functions (banjo_hot_guest.cpp and its shards), from this game's profile
     # (src/cpu/hot/localized.txt, localized_bulk.txt and hand.txt: empty until this game has one; Beautiful Katamari's
     # lists were taken out).
@@ -1178,7 +1190,7 @@ if(REXGLUE_PLATFORM_SWITCH)
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "Author: Houndbr - Base by ChanseyIsTheBest - renut_nx_ultimate_base"
-        VERSION "0.1.0"
+        VERSION "1.0.0"  # di-nx 19/12: first release
         ${RENUT_ICON_ARG})
 endif()
 

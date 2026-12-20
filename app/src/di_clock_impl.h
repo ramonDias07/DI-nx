@@ -40,7 +40,7 @@
 //    CPU; with no GPU busy measure both. The GPU never touches the memory clock (XMOW does not either).
 //  - lp3-nx (2026-12-10, like gears2-nx / Melhorar Ports): the frame-rate rule and the routing above are REPLACED by the
 //    load rule: each boost follows its own load (CPU: the busiest of the game's 3 cores, idle ticks; GPU: the driver's
-//    PMU_GET_GPU_LOAD); 1 s at >= 90 % (CPU) / 99 % (GPU) at the base clock starts it; every 3 s load x ceiling / base
+//    PMU_GET_GPU_LOAD); 1 s at >= 99 % (CPU) / 99 % (GPU) at the base clock starts it; every 3 s load x ceiling / base
 //    under that threshold ends it; the CPU is checked every 0.05 s while boosting. Without a load measure the old
 //    frame-rate rule is the fallback.
 //  - Every clkrst call is initialize / open session / call / close session / exit (sdk switch_apm.cpp RexSwitchClkRead /
@@ -72,7 +72,7 @@ REXCVAR_DEFINE_BOOL(di_factory_ram1600, true, "DI/Clock",
 REXCVAR_DEFINE_INT32(di_cpu_boost_mhz, 1428, "DI/Clock",
                      "di-nx: CPU boost CEILING in MHz (clkrst), handheld and docked: 0 = off (the port never touches the CPU "
                      "clock), 1224, 1428, 1581 or 1785 (any other value becomes the nearest one). The CPU stays at the "
-                     "system's rate and goes up to this clock when its busiest core is at 90 % load for 1 s; every 3 s the "
+                     "system's rate and goes up to this clock when its busiest core is at 99 % load for 1 s; every 3 s the "
                      "load is checked again and the CPU comes back when the base clock would no longer be saturated, when "
                      "set to 0 and when the game closes. If sys-clk or HorizonOC also "
                      "sets the CPU the port pauses itself and keeps that clock. Live");
@@ -84,6 +84,15 @@ REXCVAR_DEFINE_INT32(di_gpu_boost_mhz, 614, "DI/Clock",
                      "checked again and the GPU comes back when the base clock would no longer be saturated, when set to 0 "
                      "and when the game closes. Nothing happens when the GPU already runs at or above the ceiling. If sys-clk or HorizonOC also "
                      "sets the GPU the port pauses that part. Live");
+
+namespace plume {
+bool Deko3DCompileBoostActive();  // di-nx t52 (lp2-nx t69, plume_deko3d.h): LOAD BOOST's FastLoad is on
+}
+
+namespace renut::gpu {
+bool DynamicResolutionCanStepDown();     // di-nx t53 (render/surfaces.cpp): a lower dynamic resolution step is left
+int32_t DynamicResolutionLinesNow();     // the 3D's lines now (0: dynamic resolution off)
+}
 
 namespace di::clock {
 namespace {
@@ -107,7 +116,9 @@ constexpr int64_t kBetweenLogsNs = 5000000000LL;   // at most one change line pe
 constexpr int64_t kGapNs = 3000000000LL;           // ticks further apart than this: the console slept (resume)
 // lp3-nx (2026-12-10, like gears2-nx): the load rule.
 constexpr double kLoadPct = 99.0;                  // saturated
-constexpr double kCpuLoadPct = 90.0;               // CPU: busiest core at 90 % (user 11/12, as in gears2-nx; same rule)
+constexpr double kCpuLoadPct = 99.0;               // CPU: busiest core at 99 % (di-nx user 16/12: 99 here, not the 90 of gears2-nx/lp3-nx; the rest of the rule unchanged)
+// lp3-nx t92: the end stays the rule of three (load at the boost clock x boost / base below the start threshold =
+// the base clock copes), and never while the frame rate is below ~24 fps (user 13/12: no extra margin).
 constexpr int64_t kStartWinNs = 1000000000LL;      // 1 s saturated at the base clock starts a boost
 constexpr int64_t kCheckNs = 3000000000LL;         // a boost is checked again every 3 s
 constexpr int kCores = 3;                          // the cores an application runs on
@@ -130,6 +141,10 @@ constexpr int64_t kNoNeedNs = 3000000000LL;       // and ends after 3 s without 
 constexpr int64_t kSummaryNs = 60000000000LL;     // counters line every 60 s
 std::atomic<float> g_avg_ms{0.0f};
 std::atomic<int64_t> g_need_since{0};  // ns since when the average is above the limit, 0 = no need
+// lp3-nx t92 (user 13/12): a drop to ~20 fps starts a boost even when no load reaches its threshold (a heavy corridor
+// held 20 fps with the busiest core under 90 %; a higher clock set by hand gave 25). Only real drops: 24 fps (user 13/12 after t92: 22 worked, 24 is better), not 27.
+constexpr float kLowMs = 1000.0f / 24.0f;
+std::atomic<int64_t> g_low_since{0};   // ns since when the average is above kLowMs, 0 = not low
 std::atomic<bool> g_released{false};   // Release .. Resume: the focus is away, the worker sets nothing
 std::atomic<bool> g_active_pub{false};
 
@@ -442,7 +457,10 @@ void TickCpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
   }
   if (g.paused) return;
 
-  const bool measured = load > -1.5;
+  // lp3-nx t92: -2 (measured, no new reading this tick) is measured too; only -1 falls back to the frame rate. It was
+  // `load > -1.5`, which sent every -2 tick to the frame-rate path: 5 of 6 boosts in the t91 test ended after ~3 s
+  // with the scene still heavy (20 fps), the off line without load numbers.
+  const bool measured = load != -1.0;
   if (gap) {
     g.acc.Reset();
   } else if (load >= 0.0) {
@@ -457,7 +475,8 @@ void TickCpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
       if (g.acc.t < kStartWinNs) return;
       avg = g.acc.Avg();
       g.acc.Reset();
-      if (avg < kCpuLoadPct) return;
+      const int64_t low = g_low_since.load(std::memory_order_relaxed);
+      if (avg < kCpuLoadPct && (low == 0 || now - low < kStartWinNs)) return;
     } else {
       const int64_t since = g_need_since.load(std::memory_order_relaxed);
       if (since == 0 || now - since < kNeedNs) return;
@@ -489,7 +508,7 @@ void TickCpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
         g.acc.Reset();
         const double base_mhz = double(g.orig_hz) / 1e6;
         eq = base_mhz > 0.0 ? avg * double(want) / base_mhz : 0.0;
-        end = eq < kCpuLoadPct;
+        end = eq < kCpuLoadPct && g_low_since.load(std::memory_order_relaxed) == 0;
       }
     } else {
       if (g_need_since.load(std::memory_order_relaxed) != 0) g.last_need_ns = now;
@@ -595,7 +614,19 @@ void TickGpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
       if (gg.acc.t < kStartWinNs) return;
       avg = gg.acc.Avg();
       gg.acc.Reset();
-      if (avg < kLoadPct) return;
+      const int64_t low = g_low_since.load(std::memory_order_relaxed);
+      if (avg < kLoadPct && (low == 0 || now - low < kStartWinNs)) return;
+      // di-nx t53 (the user 18/12): the dynamic resolution steps down first (720 -> 630 -> 540); the boost starts at
+      // the lowest step, or when the frame rate is already low (the ~20 fps rule above).
+      if ((low == 0 || now - low < kStartWinNs) && renut::gpu::DynamicResolutionCanStepDown()) {
+        static int held_logged = 0;
+        if (held_logged < 20) {
+          ++held_logged;
+          REXLOG_INFO("[DI clock] GPU boost held (load {:.1f}%): dynamic resolution at {} lines steps down first", avg,
+                      renut::gpu::DynamicResolutionLinesNow());
+        }
+        return;
+      }
     } else {
       const int64_t since = g_need_since.load(std::memory_order_relaxed);
       if (since == 0 || now - since < kNeedNs) return;
@@ -645,7 +676,7 @@ void TickGpu(int want, int64_t now, int64_t dt, bool gap, Reads& reads, double l
       gg.acc.Reset();
       const double base_mhz = double(gg.base_hz) / 1e6;
       eq = base_mhz > 0.0 ? avg * double(want) / base_mhz : 0.0;
-      end = eq < kLoadPct;
+      end = eq < kLoadPct && g_low_since.load(std::memory_order_relaxed) == 0;
     }
   } else {
     if (g_need_since.load(std::memory_order_relaxed) != 0) gg.last_need_ns = now;
@@ -721,15 +752,20 @@ void Tick() {
     cpu_dt = cpu_dt_pending + dt_ns;
     cpu_dt_pending = 0;
   } else {
-    cpu_dt_pending = cpu_load > -1.5 && !gap ? cpu_dt_pending + dt_ns : 0;
+    cpu_dt_pending = cpu_load < -1.5 && !gap ? cpu_dt_pending + dt_ns : 0;  // t92: -2 keeps the time for the next reading
   }
   const double gpu_load = want_gpu > 0 && !gg.paused ? SampleGpuLoad() : -1.0;
   if (g.boost) g.boost_acc_ns += dt_ns;
   if (gg.boost) gg.boost_acc_ns += dt_ns;
 
   Reads reads;
-  TickCpu(want, now, cpu_dt, gap, reads, cpu_load);
-  TickGpu(want_gpu, now, dt_ns, gap, reads, gpu_load);
+  // di-nx t52 (lp2-nx t69: LOAD BOOST used to confuse the automatic boosts): while the shader compile boost (FastLoad)
+  // is on, the clocks are the system's; nothing is read as moved or set again. When it ends the next tick sets the boost
+  // again.
+  if (!plume::Deko3DCompileBoostActive()) {
+    TickCpu(want, now, cpu_dt, gap, reads, cpu_load);
+    TickGpu(want_gpu, now, dt_ns, gap, reads, gpu_load);
+  }
 
   // 60 s counters of both boosts.
   if (want == 0 && want_gpu == 0) {
@@ -897,6 +933,7 @@ void ProbeWorker() {
 void Frame(float ms_frame) {
   if (REXCVAR_GET(di_cpu_boost_mhz) <= 0 && REXCVAR_GET(di_gpu_boost_mhz) <= 0) {
     if (g_need_since.load(std::memory_order_relaxed) != 0) g_need_since.store(0, std::memory_order_relaxed);
+    if (g_low_since.load(std::memory_order_relaxed) != 0) g_low_since.store(0, std::memory_order_relaxed);
     g_avg_ms.store(0.0f, std::memory_order_relaxed);
     return;
   }
@@ -909,6 +946,11 @@ void Frame(float ms_frame) {
     if (g_need_since.load(std::memory_order_relaxed) == 0) g_need_since.store(NowNs(), std::memory_order_relaxed);
   } else if (g_need_since.load(std::memory_order_relaxed) != 0) {
     g_need_since.store(0, std::memory_order_relaxed);
+  }
+  if (avg > kLowMs) {
+    if (g_low_since.load(std::memory_order_relaxed) == 0) g_low_since.store(NowNs(), std::memory_order_relaxed);
+  } else if (g_low_since.load(std::memory_order_relaxed) != 0) {
+    g_low_since.store(0, std::memory_order_relaxed);
   }
 }
 

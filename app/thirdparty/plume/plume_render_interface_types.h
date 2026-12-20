@@ -187,6 +187,13 @@ namespace plume {
         // other back ends never get them); after the others, so no earlier value moves.
         R8G8B8A8_UNORM_SRGB,
         B8G8R8A8_UNORM_SRGB,
+        // di-nx (2026-12-16, t39): 10:10:10:2 signed normalised, vertex fetch only (deko3d 10_10_10_2 Snorm: max(v / 511, -1),
+        // max(v / 1, -1) for the 2-bit w; DecodeComponent's values). Appended so no existing value moves.
+        R10G10B10A2_SNORM,
+        // di-nx (2026-12-16, t42): 10:10:10:2 integer, vertex fetch only (deko3d 10_10_10_2 Sscaled/Uscaled: float(value), the
+        // 10-bit and 2-bit fields sign-extended when signed; DecodeComponent's integer result). Appended.
+        R10G10B10A2_SINT,
+        R10G10B10A2_UINT,
         MAX
     };
 
@@ -595,6 +602,9 @@ namespace plume {
         case RenderFormat::D24_UNORM_S8_UINT:
         // sasrt-nx (2026-11-11, port 75; its formats batch, rows 6, 8, 10, 74, 93 and 7, 66, 73, 95, 96)
         case RenderFormat::R10G10B10A2_UNORM:
+        case RenderFormat::R10G10B10A2_SNORM:
+        case RenderFormat::R10G10B10A2_SINT:
+        case RenderFormat::R10G10B10A2_UINT:
         case RenderFormat::R11G11B10_FLOAT:
             return 4;
         case RenderFormat::R5G6B5_UNORM:  // port 145 (tw2de_nx's)
@@ -687,6 +697,9 @@ namespace plume {
         case RenderFormat::D24_UNORM_S8_UINT:
         // sasrt-nx (2026-11-11, port 75; its formats batch, rows 6, 8, 10, 74, 93 and 7, 66, 73, 95, 96)
         case RenderFormat::R10G10B10A2_UNORM:
+        case RenderFormat::R10G10B10A2_SNORM:
+        case RenderFormat::R10G10B10A2_SINT:
+        case RenderFormat::R10G10B10A2_UINT:
         case RenderFormat::R11G11B10_FLOAT:
         case RenderFormat::R5G6B5_UNORM:  // port 145 (tw2de_nx's)
         case RenderFormat::R5G5B5A1_UNORM:

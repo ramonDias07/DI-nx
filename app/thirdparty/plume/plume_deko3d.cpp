@@ -158,6 +158,11 @@ namespace plume {
     // banjo-nx (2026-11-20, Deko3DHurryCompiles): threads waiting for a pipeline a background thread builds; while any
     // does, the blocking compiles skip the compile rest (banjo_deko3d_background_compile_share).
     static std::atomic<int> g_compileHurry{0};
+    // di-nx (t52, from lp2-nx t68, Deko3DCompileHold): shader holds under way; the extra uam threads use
+    // holdCompileThreads meanwhile.
+    static std::atomic<int> g_compileHold{0};
+    // di-nx (t52, from lp2-nx t68): extra uam threads in a compile now; the first thread waits for 0 before uam::shutdown.
+    static std::atomic<int> g_helpersBusy{0};
     uint64_t Deko3DHeapFreeBytes() {  // plume_deko3d.h
         uint64_t heapFree = 0, processFree = 0;
         memoryFigures(heapFree, processFree);
@@ -440,9 +445,26 @@ namespace plume {
         }
     }
 
+    bool deko3dVertexInt16Scaled = false;  // di-nx (2026-12-16, t38): see plume_deko3d.h
+
     static bool vertexFormat(RenderFormat format, DkVtxAttribSize &size, DkVtxAttribType &type, bool &bgra) {
         bgra = false;
+        if (deko3dVertexInt16Scaled) {
+            switch (format) {
+            case RenderFormat::R16G16B16A16_UINT: size = DkVtxAttribSize_4x16; type = DkVtxAttribType_Uscaled; return true;
+            case RenderFormat::R16G16B16A16_SINT: size = DkVtxAttribSize_4x16; type = DkVtxAttribType_Sscaled; return true;
+            case RenderFormat::R16G16_UINT: size = DkVtxAttribSize_2x16; type = DkVtxAttribType_Uscaled; return true;
+            case RenderFormat::R16G16_SINT: size = DkVtxAttribSize_2x16; type = DkVtxAttribType_Sscaled; return true;
+            default: break;
+            }
+        }
         switch (format) {
+        // di-nx (2026-12-16, t38): Xenos 2_10_10_10 unsigned normalised (x in the low bits, as GL's A2B10G10R10).
+        case RenderFormat::R10G10B10A2_UNORM: size = DkVtxAttribSize_10_10_10_2; type = DkVtxAttribType_Unorm; return true;
+        case RenderFormat::R10G10B10A2_SNORM: size = DkVtxAttribSize_10_10_10_2; type = DkVtxAttribType_Snorm; return true;
+        // di-nx (2026-12-16, t42): Xenos 2_10_10_10 integer as float(value) (the t41 census's last CPU expansion).
+        case RenderFormat::R10G10B10A2_SINT: size = DkVtxAttribSize_10_10_10_2; type = DkVtxAttribType_Sscaled; return true;
+        case RenderFormat::R10G10B10A2_UINT: size = DkVtxAttribSize_10_10_10_2; type = DkVtxAttribType_Uscaled; return true;
         case RenderFormat::R32G32B32A32_FLOAT: size = DkVtxAttribSize_4x32; type = DkVtxAttribType_Float; return true;
         case RenderFormat::R32G32B32A32_UINT: size = DkVtxAttribSize_4x32; type = DkVtxAttribType_Uint; return true;
         case RenderFormat::R32G32B32A32_SINT: size = DkVtxAttribSize_4x32; type = DkVtxAttribType_Sint; return true;
@@ -1668,6 +1690,28 @@ namespace plume {
         }
         pthread_attr_destroy(&attr);
         pthread_detach(thread);
+        {   // di-nx (t52, from lp2-nx t68): the extra uam threads (each its own Mesa context; uam's globals are per thread)
+            static Deko3DDevice *helperDevice[3];
+            static int helperIndex[3];
+            const int helpers = std::min(2, std::max(g_deko3dOptions.holdCompileThreads, g_deko3dOptions.gameCompileThreads) - 1);
+            for (int i = 0; i < helpers; ++i) {
+                helperDevice[i] = this;
+                helperIndex[i] = i + 1;
+                pthread_attr_t ha;
+                pthread_attr_init(&ha);
+                pthread_attr_setstacksize(&ha, 8u << 20);
+                pthread_t ht;
+                if (pthread_create(&ht, &ha, [](void *arg) -> void * {
+                        const int index = *static_cast<int *>(arg);
+                        helperDevice[index - 1]->compileHelper(index);
+                        return nullptr;
+                    }, &helperIndex[i]) == 0)
+                    pthread_detach(ht);
+                else
+                    logf("uam helper %d: did not start", i + 1);
+                pthread_attr_destroy(&ha);
+            }
+        }
         logf("device ready: queue with zcull %s, depth targets %scompressed, vertex shader outputs %s, 1 MB of queue "
              "command memory; uam compile thread started", g_deko3dOptions.zcull ? "on" : "off",
              g_deko3dOptions.depthCompression ? "" : "not ", g_deko3dOptions.vsOutputs ? "pruned per pipeline" : "all written");
@@ -1678,6 +1722,7 @@ namespace plume {
     static std::mutex g_boostMutex;
     static int g_boostWaiters = 0;
     static bool g_boostActive = false, g_boostRefused = false;
+    static std::atomic<bool> g_boostPub{false};  // di-nx (t52, from lp2-nx t69): g_boostActive for the clock thread
     static uint64_t g_boostSince = 0;
 
     Deko3DDevice::~Deko3DDevice() {
@@ -2961,10 +3006,160 @@ namespace plume {
             for (CompileJob *left : compileQueue)
                 uncountCompile(left);
         }
+        for (int i = 0; i < 5000 && g_helpersBusy.load() > 0; ++i)  // di-nx (t52, lp2-nx t68): a helper mid-compile
+            svcSleepThread(1000000);
         uam::shutdown();
         std::lock_guard<std::mutex> lock(compileMutex);
         compilerReady = false;
         compileDone.notify_all();
+    }
+
+    // di-nx (t52, from lp2-nx t68; LP2 test 74: the shader hold's dark screen at 20-30 % CPU, one uam thread doing the
+    // prebuild's compiles one at a time while the game's cores stood idle): an extra uam thread. It takes only compiles
+    // a thread waits for (the prebuild's, a draw's; never a background one or a cache read, which stay on the first uam
+    // thread with its rests), and only while it is among the threads allowed: holdCompileThreads during a shader hold
+    // or when a draw waits, gameCompileThreads otherwise. uam's globals are per thread (the back end's flags, the log
+    // callback, the fatal jump, one Mesa context each); Mesa's types and built-ins have their own locks. It does the
+    // first thread's checks for such a job (compileRecheck, uamMaxGlslKB, the store) and never shuts uam down.
+    void Deko3DDevice::compileHelper(int index) {
+        if (g_deko3dOptions.placeCompileThread)
+            g_deko3dOptions.placeCompileThread();
+        else if (g_deko3dOptions.compileCore >= 0)
+            svcSetThreadCoreMask(CUR_THREAD_HANDLE, g_deko3dOptions.compileCore, 1u << g_deko3dOptions.compileCore);
+        s32 asked = g_deko3dOptions.compilePriority, priority = -1;
+        if (asked > 0) {
+            u64 allowed = 0;
+            if (R_SUCCEEDED(svcGetInfo(&allowed, InfoType_PriorityMask, CUR_PROCESS_HANDLE, 0)) && allowed != 0) {
+                s32 p = std::min<s32>(asked, 63);
+                while (p > 0 && !(allowed & (1ull << p)))
+                    p--;
+                asked = p > 0 ? p : asked;
+            }
+            svcSetThreadPriority(CUR_THREAD_HANDLE, u32(asked));
+        }
+        if (g_deko3dOptions.nameThread)
+            g_deko3dOptions.nameThread(index == 1 ? "uam helper 1" : "uam helper 2");
+        svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+        uam::setBanjoFlags(g_deko3dOptions.uamFlags);
+        uam::init(true);
+        logf("uam helper %d: ready (priority 0x%X; compiles waited for while it is among %d threads in a shader hold or "
+             "a draw's wait, %d in play)", index, uint32_t(priority), g_deko3dOptions.holdCompileThreads,
+             g_deko3dOptions.gameCompileThreads);
+        static const uam::Stage stages[] = {uam::Stage::Vertex, uam::Stage::TessCtrl, uam::Stage::TessEval,
+                                            uam::Stage::Geometry, uam::Stage::Fragment, uam::Stage::Compute};
+        uint32_t done = 0;
+        uint64_t doneNs = 0;
+        for (;;) {
+            CompileJob *job = nullptr;
+            {
+                std::unique_lock<std::mutex> lock(compileMutex);
+                std::vector<CompileJob *>::iterator pick;
+                compileWake.wait(lock, [&] {
+                    if (compileStop)
+                        return true;
+                    if (!compilerReady)  // the first thread's self-test built the shared tables first
+                        return false;
+                    bool drawWaits = false;
+                    for (const CompileJob *j : compileQueue)
+                        drawWaits = drawWaits || (!j->async && j->drawWaits);
+                    const int allowed = (g_compileHold.load(std::memory_order_relaxed) > 0 || drawWaits)
+                                            ? g_deko3dOptions.holdCompileThreads
+                                            : g_deko3dOptions.gameCompileThreads;
+                    if (index >= allowed)
+                        return false;
+                    pick = std::find_if(compileQueue.begin(), compileQueue.end(), [](const CompileJob *j) { return !j->async; });
+                    // lp2-nx (t69, helpersTakeBackground): else a background compile (cache reads stay on the uam thread)
+                    if (pick == compileQueue.end() && g_deko3dOptions.helpersTakeBackground)
+                        pick = std::find_if(compileQueue.begin(), compileQueue.end(),
+                                            [](const CompileJob *j) { return j->async && !j->cached; });
+                    return pick != compileQueue.end();
+                });
+                if (compileStop)
+                    break;
+                job = *pick;
+                compileQueue.erase(pick);
+                g_helpersBusy.fetch_add(1);
+            }
+            // di-nx (t52): a background job's text, made here as the uam thread does (lp2-nx t69 compiled the empty
+            // ownSource: its text is made only on the uam thread). The source's own lock serialises its unpack.
+            if (job->async) {
+                static const std::string noText;
+                const std::shared_ptr<const std::string> text = job->request.glsl ? job->request.glsl->text() : nullptr;
+                const std::string &glsl = text ? *text : noText;
+                const size_t nl = job->request.defines.empty() ? std::string::npos : glsl.find('\n');
+                if (nl == std::string::npos) {
+                    job->ownSource = glsl;
+                } else {
+                    job->ownSource.reserve(glsl.size() + job->request.defines.size());
+                    job->ownSource.append(glsl, 0, nl + 1);
+                    job->ownSource += job->request.defines;
+                    job->ownSource.append(glsl, nl + 1, std::string::npos);
+                }
+            }
+            // Port 564 (compileRecheck), as the first thread: a variant another job stored meanwhile is read.
+            if (!job->async && job->keyed && g_deko3dOptions.compileRecheck && g_cacheContains && g_cacheLookup &&
+                g_cacheContains(job->request.key)) {
+                std::vector<uint8_t> cached;
+                if (g_cacheLookup(job->request.key, cached) && !cached.empty()) {
+                    g_deko3dStats.shaderCacheHits++;
+                    g_deko3dStats.compileRecheckHits++;
+                    {
+                        std::lock_guard<std::mutex> lock(compileMutex);
+                        *job->dksh = std::move(cached);
+                        job->log->clear();
+                        job->ok = true;
+                        job->done = true;
+                    }
+                    compileDone.notify_all();
+                    g_helpersBusy.fetch_sub(1);
+                    continue;
+                }
+            }
+            const uint64_t t0 = armTicksToNs(armGetSystemTick());
+            const bool fast = !job->async && job->drawWaits && g_deko3dOptions.fastFirstCompile;
+            uam::Result r;
+            const uint64_t max_glsl = uint64_t(g_deko3dOptions.uamMaxGlslKB) << 10;  // port 558, as the first thread
+            if (max_glsl && job->source->size() > max_glsl) {
+                r.ok = false;
+                r.log = "refused: GLSL over banjo_deko3d_uam_max_glsl_kb";
+            } else {
+                r = fast ? uam::compileFast(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str())
+                         : uam::compile(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str());
+                if (fast)
+                    g_deko3dStats.fastCompiles++;
+            }
+            const uint64_t took = armTicksToNs(armGetSystemTick()) - t0;
+            g_deko3dStats.shaderCompileNs += took;
+            g_deko3dStats.shaderCompiles++;
+            done++;
+            doneNs += took;
+            if (done <= 2 || done % 50 == 0)
+                logf("uam helper %d: %u compiles (avg %.0f ms; this one %s, %.0f ms)", index, done,
+                     double(doneNs) / 1e6 / done, r.ok ? "ok" : "FAILED", double(took) / 1e6);
+            if (job->async) {  // lp2-nx (t69): a background compile, finished as the uam thread does
+                job->ownSource.clear();
+                job->ownSource.shrink_to_fit();
+                job->ok = r.ok;
+                job->ownDksh = std::move(r.dksh);
+                job->ownLog = std::move(r.log);
+                finishAsync(job);
+                uncountCompile(job);
+                delete job;
+                g_helpersBusy.fetch_sub(1);
+                continue;
+            }
+            if (job->keyed && g_deko3dOptions.compileRecheck && r.ok && !r.dksh.empty() && g_cacheStore)
+                g_cacheStore(job->request.key, r.dksh);
+            {
+                std::lock_guard<std::mutex> lock(compileMutex);
+                job->ok = r.ok;
+                *job->dksh = std::move(r.dksh);
+                *job->log = std::move(r.log);
+                job->done = true;
+            }
+            compileDone.notify_all();
+            g_helpersBusy.fetch_sub(1);
+        }
     }
 
     // banjo-nx (2026-10-21): set on threads that do not draw (Deko3DSetBackgroundThread): the pipeline prebuild.
@@ -2982,6 +3177,11 @@ namespace plume {
     // which has no new work while the frame waits), back to normal the moment the last such compile is done. Compiles
     // in the background, and those a background thread waits for, never boost. A refusal (an applet, not an
     // application) is logged once and not tried again.
+    static bool compileWaitBoostOn() {  // di-nx (t52, lp2-nx t69): the menu row, live
+        return g_deko3dOptions.compileWaitBoostLive ? g_deko3dOptions.compileWaitBoostLive()
+                                                    : g_deko3dOptions.compileWaitBoost;
+    }
+
     static void boostBegin() {
         std::lock_guard<std::mutex> lock(g_boostMutex);
         if (g_boostWaiters++ > 0 || g_boostRefused)
@@ -2998,6 +3198,7 @@ namespace plume {
             return;
         }
         g_boostActive = true;
+        g_boostPub.store(true, std::memory_order_relaxed);
         g_boostSince = armTicksToNs(armGetSystemTick());
         g_deko3dStats.compileBoosts++;
     }
@@ -3008,6 +3209,7 @@ namespace plume {
             return;
         appletSetCpuBoostMode(ApmCpuBoostMode_Normal);
         g_boostActive = false;
+        g_boostPub.store(false, std::memory_order_relaxed);
         g_deko3dStats.compileBoostNs += armTicksToNs(armGetSystemTick()) - g_boostSince;
     }
 
@@ -3047,8 +3249,8 @@ namespace plume {
                 applyCompilePriority();
             }
         }
-        compileWake.notify_one();
-        const bool boost = job.drawWaits && g_deko3dOptions.compileWaitBoost;
+        compileWake.notify_all();  // di-nx (t52, lp2-nx t68): the extra uam threads too
+        const bool boost = job.drawWaits && compileWaitBoostOn();
         if (boost)
             boostBegin();
         std::unique_lock<std::mutex> lock(compileMutex);
@@ -3366,6 +3568,27 @@ namespace plume {
             g_imageDevice->compileWake.notify_all();
         }
     }
+    bool Deko3DCompileBoostActive() { return g_boostPub.load(std::memory_order_relaxed); }  // di-nx t52 (lp2-nx t69)
+    void Deko3DCompileHold(bool on) {  // di-nx (t52, from lp2-nx t68/t69): plume_deko3d.h
+        g_compileHold.fetch_add(on ? 1 : -1, std::memory_order_relaxed);
+        {  // lp2-nx (t69): LOAD BOOST spans the whole hold: one FastLoad switch in, one out (before: one per compile)
+            static std::mutex holdBoostMutex;
+            static int holdBoosts = 0;
+            std::lock_guard<std::mutex> lock(holdBoostMutex);
+            if (on && compileWaitBoostOn()) {
+                holdBoosts++;
+                boostBegin();
+            }
+            else if (!on && holdBoosts > 0) {
+                holdBoosts--;
+                boostEnd();
+            }
+        }
+        if (on && g_imageDevice) {
+            { std::lock_guard<std::mutex> lock(g_imageDevice->compileMutex); }  // as Deko3DHurryCompiles: no lost wake
+            g_imageDevice->compileWake.notify_all();
+        }
+    }
 
     // At most this many background threads' requests wait at a time (each a few hundred bytes, but the uam thread does
     // about one a second on the console: a pipeline-list prebuild over a cache that lacks them would queue thousands).
@@ -3410,7 +3633,7 @@ namespace plume {
                 compileQueue.insert(at, job);
             }
         }
-        compileWake.notify_one();
+        compileWake.notify_all();  // di-nx (t52, lp2-nx t68): the extra uam threads too
         return true;
     }
 

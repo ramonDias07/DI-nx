@@ -642,6 +642,8 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
 // gears-nx (2026-11-28): rex/kernel/xboxkrnl/io_hooks.h.
 std::atomic<BeforeOpenHook> g_before_open{nullptr};
 void SetBeforeOpenHook(BeforeOpenHook hook) { g_before_open.store(hook); }
+std::atomic<OpenPathRewriteHook> g_open_rewrite{nullptr};  // di-nx t47 (io_hooks.h)
+void SetOpenPathRewriteHook(OpenPathRewriteHook hook) { g_open_rewrite.store(hook); }
 void SetBeforeReadHook(BeforeReadHook hook) { g_read_pre_observer.store(hook, std::memory_order_release); }  // port 549
 
 u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
@@ -677,6 +679,15 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
     return X_STATUS_OBJECT_NAME_INVALID;
   }
   if (const BeforeOpenHook hook = g_before_open.load(std::memory_order_relaxed)) hook(target_path);
+  // di-nx t47 (io_hooks.h): a port's replacement path, the guest's kept for when the replacement cannot be opened.
+  std::string rewritten_from;
+  if (const OpenPathRewriteHook rewrite = g_open_rewrite.load(std::memory_order_relaxed)) {
+    std::string changed(target_path);
+    if (rewrite(changed) && changed != target_path) {
+      rewritten_from = target_path;
+      target_path = changed;
+    }
+  }
 
   // Port 566 (fnv-nx; rex/filesystem/guest_path_rules.h): "d:\" opened as a file is the disc's volume, which the
   // console opens (Fallout: New Vegas checks its disc so, and showed its dirty-disc error when the root directory
@@ -710,6 +721,15 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
       root_entry, target_path, rex::filesystem::FileDisposition((uint32_t)creation_disposition),
       desired_access, (create_options & CreateOptions::FILE_DIRECTORY_FILE) != 0,
       (create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) != 0, &vfs_file, &file_action);
+  if (!XSUCCEEDED(result) && !rewritten_from.empty()) {
+    REXKRNL_INFO("NtCreateFile: '{}' could not be opened ({:#x}); '{}' opened as the game asked", target_path,
+                 uint32_t(result), rewritten_from);
+    target_path = rewritten_from;
+    result = REX_KERNEL_FS()->OpenFile(
+        root_entry, target_path, rex::filesystem::FileDisposition((uint32_t)creation_disposition),
+        desired_access, (create_options & CreateOptions::FILE_DIRECTORY_FILE) != 0,
+        (create_options & CreateOptions::FILE_NON_DIRECTORY_FILE) != 0, &vfs_file, &file_action);
+  }
   const uint64_t io_us_end = NowUs();
   NoteOpening(io_us_end - io_us_start, XSUCCEEDED(result), target_path);
   MaybeSummaryIo(io_us_end);

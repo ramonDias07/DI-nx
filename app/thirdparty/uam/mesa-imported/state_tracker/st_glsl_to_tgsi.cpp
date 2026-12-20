@@ -3268,7 +3268,7 @@ glsl_to_tgsi_visitor::visit(ir_constant *ir)
    gl_constant_value *values = (gl_constant_value *) stack_vals;
    GLenum gl_type = GL_NONE;
    unsigned int i, elements;
-   static int in_array = 0;
+   static thread_local int in_array = 0;  // di-nx (t52, from lp2-nx t68): several uam threads
    gl_register_file file = in_array ? PROGRAM_CONSTANT : PROGRAM_IMMEDIATE;
 
    /* Unfortunately, 4 floats is all we can get into

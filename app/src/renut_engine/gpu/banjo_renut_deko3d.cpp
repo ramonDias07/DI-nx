@@ -1093,6 +1093,10 @@ void InstallShaderCache() {
   options.compileLendDrawOnly = REXCVAR_GET(banjo_deko3d_compile_lend_draw_only);  // port 591 (Theft4-NX U45)
   options.backgroundCompileShare = Deko3DBackgroundCompileShare();  // 2026-10-23
   options.compileWaitBoost = Deko3DCompileWaitBoostOn();  // 2026-10-23
+  options.holdCompileThreads = Deko3DHoldCompileThreads();  // di-nx t52 (lp2-nx t68, di_shader_threads_hold)
+  options.gameCompileThreads = Deko3DGameCompileThreads();  // di-nx t52 (lp2-nx t68, di_shader_threads_game)
+  options.compileWaitBoostLive = &Deko3DCompileWaitBoostOn;  // di-nx t52 (lp2-nx t69): the menu row, read live
+  options.helpersTakeBackground = Deko3DGameFastCompiles();  // di-nx t52 (lp2-nx t69)
   options.fastFirstCompile = Deko3DFastFirstCompileOn();  // port 56 (mk9-nx)
   options.discardClears = REXCVAR_GET(banjo_deko3d_discard_clears);  // port 558 (watchdogs-nx)
   options.compileRecheck = REXCVAR_GET(banjo_deko3d_compile_recheck);  // port 564 (fnv-nx)

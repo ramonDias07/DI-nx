@@ -2546,7 +2546,8 @@ LateAlgebraicOpt::visit(Instruction *i)
 // latency 6 (nv50_ir_target_gm107.cpp getLatency), 4194304 a phi uniform where its block is reached only through
 // uniform branches (UniformJoins below, with 256), 8388608 the register rescue from 40 registers with DomCSE's costly-only
 // form (DekoCompiler::TryRescue, with 2048).
-static unsigned banjoFlags = 1471;
+// di-nx (t52, from lp2-nx t68): one per uam thread (several compile at once; CompileBest sets and restores it per compile)
+static thread_local unsigned banjoFlags = 1471;
 } // namespace nv50_ir
 extern "C" void nv50_ir_set_banjo_flags(unsigned flags) { nv50_ir::banjoFlags = flags; }
 extern "C" unsigned nv50_ir_get_banjo_flags() { return nv50_ir::banjoFlags; }

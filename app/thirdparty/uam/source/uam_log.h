@@ -22,7 +22,7 @@ void uam_vlogf(const char* fmt, va_list ap);
 
 // set by CompileGlsl while it runs (NULL otherwise); uam_fatal() logs and jumps there, or aborts
 // when nothing is armed (uam used outside CompileGlsl)
-extern jmp_buf* uam_fatal_jmp;
+extern __thread jmp_buf* uam_fatal_jmp;  // di-nx (t52, from lp2-nx t68): per uam thread
 #if defined(__GNUC__)
 __attribute__((noreturn, format(printf, 1, 2)))
 #endif

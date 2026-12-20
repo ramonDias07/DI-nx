@@ -94,6 +94,11 @@ bool WaitForFenceProgress(uint64_t seen, std::chrono::milliseconds timeout);
 // default stays 1; two frames ahead lets the game rewrite data the render thread has yet to read: not exact).
 constexpr uint64_t kMaxFramesAhead = 2;
 uint64_t QueueFrame(std::function<void()> work);
+// di-nx t52 (from lp2-nx, shader hold): while QueueFrame holds the game thread for the new shaders (di_shader_hold), the
+// pipelines queued plus the compiles in flight; -1 when no hold is on. Any thread.
+int ShaderHoldLeft();
+// the current hold has seen a real compile (not only shaders from the SD cache).
+bool ShaderHoldCompiling();
 // banjo-nx (2026-10-19, banjo_late_input): the late input delay (rex::latency's frame read delay), and its line for the
 // 10 s report.
 void InstallLateInput();

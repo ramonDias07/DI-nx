@@ -28,6 +28,7 @@
 #include <rex/ui/overlay/achievement_icon_cache.h>
 
 #include "game_menu_fonts.h"
+#include "di_bench.h"  // di-nx (2026-12-13, from td-nx): the TESTS tab (di_bench.toml)
 #include "di_clock.h"  // di-nx (2026-12-11, lp3-nx f9734143): the boost rows' (ACTIVE) / (PAUSED) state
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // port 540: MsaaPerMode / SmaaPerMode
 #include "game_menu_text.h"  // blur-nx (2026-11-18): the menu's text in the Xbox 360's twelve languages
@@ -79,6 +80,10 @@ REXCVAR_DEFINE_INT32(di_overlay_corner, 0, "DI/Overlay",
 
 // di-nx (2026-12-11, from lp3-nx fbdc2a23; the user there: a notice on screen while the game compiles shaders it did not
 // know; di_overlay.h).
+// di-nx (t52, from lp2-nx 2026-12-05 shader hold): render_thread.cpp ShaderHold.
+REXCVAR_DEFINE_BOOL(di_shader_hold, true, "DI/Overlay",
+                    "Pauses the game at area loads while the new shaders compile, instead of hitching during play; at "
+                    "most 90 s per pause. The quick menu's Settings tab turns it on and off");
 REXCVAR_DEFINE_BOOL(di_shader_notice, true, "DI/Overlay",
                     "A line in the overlay's corner while the game compiles shaders it did not have yet (each one can "
                     "hold the game 100-150 ms): how many are left, then DONE for 3 s. Apart from the FPS counter; the "
@@ -467,11 +472,14 @@ struct UserDefault {
 // di-nx (2026-12-11): there is no Dead Island config of the user's yet; these are lp3-nx v0.3's (CPU BOOST up to 1428,
 // docked 1080p, frame cap 30, the FPS counter on), the keys that exist here.
 constexpr UserDefault kUserDefaults[] = {
-    {"banjo_renut_render_height_handheld", "540"}, {"banjo_renut_dynamic_resolution_handheld", "false"},
-    {"banjo_renut_render_height_docked", "1080"}, {"banjo_renut_dynamic_resolution_docked", "false"}, {"banjo_renut_smaa", "false"},
+    {"banjo_renut_render_height_handheld", "540"}, {"banjo_renut_dynamic_resolution_handheld", "true"},
+    {"banjo_renut_render_height_docked", "720"}, {"banjo_renut_dynamic_resolution_docked", "true"}, {"banjo_renut_smaa", "false"},
+    // di-nx (2026-12-14, t20): RESTORE gives the user's own resolutions (render 540 / 720, outputs 720 / 1080)
+    {"di_display_height_handheld", "720"}, {"banjo_renut_display_height_docked", "1080"}, {"banjo_renut_upscale_filter", "0"},
+    {"banjo_renut_upscale_sharpness", "0"},  // di-nx (2026-12-14, menu standard from XMOW): the new SHARPNESS row
     {"input_xbox_layout", "false"},
     {"frame_cap", "30"}, {"di_show_fps", "true"}, {"di_cpu_boost_mhz", "1428"}, {"di_gpu_boost_mhz", "614"},
-    {"banjo_deko3d_compile_wait_boost", "false"},
+    {"banjo_deko3d_compile_wait_boost", "true"},  // di-nx t52 (lp2-nx t69): ON, spans the shader hold
 };
 const char* UserDefaultOf(const std::string& key) {
   for (const UserDefault& u : kUserDefaults)
@@ -598,22 +606,90 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   // di-nx (2026-12-11, lp3-nx f9734143): OFF in English, as the ON / OFF rows.
   add(T_FRAMERATE, "frame_cap", false,
       {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(kOff, "Off")}, 0, Tr(H_FRAMERATE));
+  // di-nx (2026-12-14, menu standard from XMOW): its list. 480 is 848x477 here: the internal height is rounded to a
+  // multiple of 9 (surfaces.cpp, whole pixels at the game's 640x360 / 320x180 sizes), so 480 cannot be exact.
   add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
-      {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
-       C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
-      5, Tr(H_HANDHELD));
+      {C("1280x720", "720", "720"), C("1088x612", "612", "612"), C("960x540", "540", "540"),
+       C("848x477", "480", "480"), C("640x360", "360", "360")},
+      0, Tr(H_HANDHELD));
   // rr6-nx (2026-11-22, the user: "a separate toggle for handheld and docked dynamic resolution"): each mode's switch
   // under its fixed resolution; the help says its range (banjo_renut_dynamic_*_low / _high, as set).
   const auto lines = [](const char *key) { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); };
+  // di-nx (2026-12-13, the user via Melhorar Ports, as XMOW): each mode's output under its internal resolution.
+  if (rex::cvar::GetFlagInfo("di_display_height_handheld")) {
+    Setting x;
+    x.label = "HANDHELD OUTPUT RESOLUTION";
+    x.key = "di_display_height_handheld";
+    x.restart = false;
+    // di-nx (2026-12-14, menu standard from XMOW): its list; 1920x1080 is tried and falls back to 1280x720 if the
+    // swapchain cannot be made (banjo_renut_tuning.cpp OutputHeightHandheld).
+    x.choices = {C("1920x1080 (EXPERIMENTAL)", "1080", "1080"), C("1280x720", "720", "720"), C("1088x612", "612", "612"),
+                 C("960x540", "540", "540"), C("854x480", "480", "480"), C("640x360", "360", "360")};
+    x.default_choice = 1;  // 1280x720
+    x.help = "THE SIZE OF THE IMAGE SENT TO THE SCREEN IN HANDHELD MODE. 1280x720 IS THE SCREEN'S OWN; LOWER SIZES ARE "
+             "SCALED UP BY THE CONSOLE (SOFTER). 1920x1080 IS EXPERIMENTAL: IF THE SYSTEM REFUSES IT OR MEMORY IS SHORT, "
+             "1280x720 IS USED UNTIL THE NEXT START. THE GAME STILL RENDERS AT THE RESOLUTION ABOVE. APPLIES AT THE NEXT "
+             "FRAME.";
+    s.push_back(std::move(x));
+  }
   add(T_DYN_HANDHELD, "banjo_renut_dynamic_resolution_handheld", false, on_off(), 1,
       TrDD(H_DYN_HANDHELD, lines("banjo_renut_dynamic_handheld_low"), lines("banjo_renut_dynamic_handheld_high")));
+  // di-nx (2026-12-14, menu standard from XMOW): its list (480 is 848x477, a multiple of 9, as handheld). Above 1080
+  // the renderer has no internal height (banjo_renut_render_height_docked's range ends there).
   add(T_DOCKED, "banjo_renut_render_height_docked", false,
-      {C("1280x720", "720", "720"), C("1408x792", "792", "792"), C("1536x864", "864", "864"),
-       C("1600x900", "900", "900"), C("1664x936", "936", "936"), C("1728x972", "972", "972"),
-       C("1792x1008", "1008", "1008"), C("1920x1080", "1080", "1080")},
-      5, Tr(H_DOCKED));
+      {C("1920x1080", "1080", "1080"), C("1600x900", "900", "900"), C("1280x720", "720", "720"),
+       C("1088x612", "612", "612"), C("960x540", "540", "540"), C("848x477", "480", "480"),
+       C("640x360", "360", "360")},
+      2, Tr(H_DOCKED));
+  if (rex::cvar::GetFlagInfo("banjo_renut_display_height_docked")) {  // di-nx (2026-12-13): see the handheld row
+    Setting x;
+    x.label = "DOCKED OUTPUT RESOLUTION";
+    x.key = "banjo_renut_display_height_docked";
+    x.restart = false;
+    // di-nx (2026-12-14, menu standard from XMOW): its list; 2560x1440 is tried and falls back to 1920x1080 if the
+    // swapchain cannot be made (banjo_renut_tuning.cpp OutputHeightDocked). The HUD is drawn at 1080 from 900 up.
+    x.choices = {C("2560x1440 (EXPERIMENTAL)", "1440", "1440"), C("1920x1080", "1080", "1080"),
+                 C("1600x900", "900", "900"), C("1280x720", "720", "720"), C("1088x612", "612", "612"),
+                 C("960x540", "540", "540"), C("854x480", "480", "480"), C("640x360", "360", "360")};
+    x.default_choice = 3;  // 1280x720 (the key's default)
+    x.help = "THE SIZE OF THE IMAGE SENT TO THE TV. FROM 1600x900 UP THE HUD, MENUS AND TEXT ARE DRAWN AT 1080 (SHARPER, "
+             "MORE GPU MEMORY); LOWER SIZES ARE SCALED UP BY THE TV. 2560x1440 IS EXPERIMENTAL: IF THE SYSTEM REFUSES IT OR "
+             "MEMORY IS SHORT, 1920x1080 IS USED UNTIL THE NEXT START. THE GAME STILL RENDERS AT THE RESOLUTION ABOVE. "
+             "APPLIES AT THE NEXT FRAME.";
+    s.push_back(std::move(x));
+  }
   add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
       TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
+  // di-nx (2026-12-14, the menu standard's UPSCALER row): the scaling of the 3D image to the output when the internal
+  // resolution is lower, both modes, live. di-nx (2026-12-14, menu standard from XMOW): OFF (4, nearest), LINEAR (0,
+  // the old BILINEAR), BICUBIC (1, kept as LP2's), CAS (2) and FSR1 (3, EASU + RCAS) from lp3-nx / lp2-nx, and the
+  // SHARPNESS row under it (CAS's, banjo_renut_upscale_sharpness).
+  if (rex::cvar::GetFlagInfo("banjo_renut_upscale_filter")) {
+    Setting x;
+    x.label = "UPSCALER";
+    x.key = "banjo_renut_upscale_filter";
+    x.restart = false;
+    x.choices = {C(kOff, "4", "4"), C("LINEAR", "0", "0"), C("BICUBIC", "1", "1"), C("CAS", "2", "2"),
+                 C("FSR1", "3", "3")};
+    x.default_choice = 1;  // LINEAR (the key's default, 0)
+    x.help = "HOW THE 3D IMAGE IS SCALED TO THE OUTPUT RESOLUTION WHEN THE INTERNAL ONE DIFFERS. OFF: NO FILTERING (SHARP "
+             "PIXELS). LINEAR: SOFTER, THE CHEAPEST. BICUBIC: SHARPER, A LITTLE MORE GPU. CAS: AMD CONTRAST ADAPTIVE "
+             "SHARPENING (SEE SHARPNESS). FSR1: AMD FSR 1 (EASU + RCAS), THE SHARPEST, THE MOST GPU. APPLIES AT THE NEXT "
+             "FRAME.";
+    s.push_back(std::move(x));
+  }
+  if (rex::cvar::GetFlagInfo("banjo_renut_upscale_sharpness")) {  // di-nx (2026-12-14, menu standard from XMOW)
+    Setting x;
+    x.label = "SHARPNESS";
+    x.key = "banjo_renut_upscale_sharpness";
+    x.restart = false;
+    x.choices = {C("0%", "0", "0"), C("25%", "25", "25"), C("50%", "50", "50"), C("75%", "75", "75"),
+                 C("100%", "100", "100")};
+    x.default_choice = 0;  // 0% (the key's default)
+    x.help = "THE EXTRA SHARPENING OF THE CAS UPSCALER (UPSCALER = CAS). 0% IS CAS'S OWN; HIGHER IS SHARPER. APPLIES AT "
+             "THE NEXT FRAME.";
+    s.push_back(std::move(x));
+  }
   // ssasr-nx (2026-11-28, the user: "could we also add an option in the games config in game menu to adjust the gamma
   // or something like that because it's so bright"): ssasr_brightness (present.cpp), -5 darker to +3 brighter, live.
   // Only where the key is defined (the add above skips it elsewhere).
@@ -642,6 +718,61 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     s.push_back(std::move(x));
   }
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
+  // di-nx (t47, 2026-12-17, the user: the motion blur taken out, as a selectable option to test its cost):
+  // di_motion_blur Off / Half / Game (src/cpu/di_motion_blur.cpp: the pak opened for Data2.pak). Off is the default.
+  if (rex::cvar::GetFlagInfo("di_motion_blur")) {
+    Setting x;
+    x.label = "MOTION BLUR";
+    x.key = "di_motion_blur";
+    x.restart = true;
+    x.choices = {Q(kOff, "Off"), Q("HALF", "Half"), Q("GAME", "Game")};
+    x.default_choice = 0;  // Off
+    x.help = "THE GAME'S CAMERA MOTION BLUR. OFF (THE PORT'S DEFAULT) SKIPS ITS PASSES AND SAVES GPU TIME; HALF IS HALF "
+             "ITS STRENGTH (ON THE SWITCH IT COSTS ABOUT THE SAME AS GAME, ~0.4 MS); GAME IS THE ORIGINAL LOOK. APPLIES AT THE "
+             "NEXT START.";
+    s.push_back(std::move(x));
+  }
+  // di-nx (t47, 2026-12-17, the user: the pop-in distance as a menu option, "current, half of the current, original"):
+  // di_view_distance Far / Medium / Original (src/cpu/di_lod_distance.cpp). Far (t46's 1.5x) is the default.
+  if (rex::cvar::GetFlagInfo("di_view_distance")) {
+    Setting x;
+    x.label = "VIEW DISTANCE";
+    x.key = "di_view_distance";
+    x.restart = true;
+    x.choices = {Q("ORIGINAL", "Original"), Q("MEDIUM", "Medium"), Q("FAR", "Far")};
+    x.default_choice = 2;  // Far
+    x.help = "HOW FAR MODELS KEEP THEIR DETAIL AND SMALL OBJECTS AND PLANTS ARE DRAWN. FAR (THE PORT'S DEFAULT) IS 1.5X THE GAME'S "
+             "DISTANCES, LESS POP-IN, MORE CPU AND GPU WORK; MEDIUM IS 1.25X; ORIGINAL IS THE GAME'S. SOME POP-IN (E.G. DECK "
+             "PLANKS) IS THE ORIGINAL GAME'S AND THIS OPTION DOES NOT CHANGE IT. APPLIES AT THE NEXT START.";
+    s.push_back(std::move(x));
+  }
+  // di-nx (t51, 2026-12-18, the user: "cheaper shadows ... like other ports do, off, reduced, game", world and
+  // characters apart as Gears 2 does): SHADOWS = the sun's shadows (di_shadows, di_motion_blur.cpp: one cascade fewer /
+  // none); OBJECT SHADOWS = the shadow detail of the world's objects (di_object_shadows, di_lod_distance.cpp: shadow LOD
+  // distances; characters keep theirs). Game is the default of both.
+  if (rex::cvar::GetFlagInfo("di_shadows")) {
+    Setting x;
+    x.label = "SHADOWS";
+    x.key = "di_shadows";
+    x.restart = true;
+    x.choices = {Q(kOff, "Off"), Q("REDUCED", "Reduced"), Q("GAME", "Game")};
+    x.default_choice = 2;  // Game
+    x.help = "THE SUN'S SHADOWS, OF EVERYTHING. GAME IS THE ORIGINAL; REDUCED DRAWS ONE SHADOW LAYER FEWER (FAR SHADOWS "
+             "BLURRIER OR GONE, LESS GPU TIME); OFF HAS NO SUN SHADOWS (THE MOST GPU TIME SAVED). APPLIES AT THE NEXT START.";
+    s.push_back(std::move(x));
+  }
+  if (rex::cvar::GetFlagInfo("di_object_shadows")) {
+    Setting x;
+    x.label = "OBJECT SHADOWS";
+    x.key = "di_object_shadows";
+    x.restart = true;
+    x.choices = {Q(kOff, "Off"), Q("REDUCED", "Reduced"), Q("GAME", "Game")};
+    x.default_choice = 2;  // Game
+    x.help = "SHADOW DETAIL OF THE WORLD'S OBJECTS (BUILDINGS, PROPS, PLANTS); CHARACTERS KEEP THEIRS. GAME IS THE ORIGINAL; "
+             "REDUCED SWITCHES THEM TO SIMPLER SHADOWS AT HALF THE DISTANCE; OFF DROPS THEM ALMOST AT ONCE. APPLIES AT THE "
+             "NEXT START.";
+    s.push_back(std::move(x));
+  }
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
   // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
 #if defined(KATAMARI_BUILTIN_CONFIG)
@@ -718,6 +849,16 @@ std::vector<Setting> MakeSettings(const std::string& file) {
              "them finish";
     s.push_back(std::move(x));
   }
+  // di-nx (t52, from lp2-nx 2026-12-05, shader hold): holds the game at the frame boundary while an area's new shaders compile.
+  if (rex::cvar::GetFlagInfo("di_shader_hold")) {
+    Setting x;
+    x.label = "Shader loading pause";
+    x.key = "di_shader_hold";
+    x.choices = on_off();  // 0 On, 1 Off
+    x.default_choice = 0;  // On
+    x.help = "Holds the picture while an area's new shaders compile (a longer load, fewer hitches in play)";
+    s.push_back(std::move(x));
+  }
   // di-nx (2026-12-11, from lp3-nx 3d586d7b / f9734143 / 91873ab7, XMOW 0.1.35d's rows): OFFICIAL GPU BOOST (the apm
   // profile), BOOST WITH RAM 1600, CPU BOOST and GPU BOOST (the on-demand ceilings, di_clock_impl.h). English only, live,
   // saved like the other rows. GPU BOOST tops at 768 (the user's rule for every port).
@@ -750,7 +891,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     x.choices = {C(kOff, "0", "0"), C("UP TO 1224", "1224", "1224"), C("UP TO 1428", "1428", "1428"),
                  C("UP TO 1581", "1581", "1581"), C("UP TO 1785", "1785", "1785")};
     x.default_choice = 2;  // UP TO 1428
-    x.help = "THE CPU GOES UP TO THIS CLOCK WHEN ITS BUSIEST CORE IS AT 90 % LOAD FOR 1 S; EVERY 3 S THE LOAD IS CHECKED AGAIN AND "
+    x.help = "THE CPU GOES UP TO THIS CLOCK WHEN ITS BUSIEST CORE IS AT 99 % LOAD FOR 1 S; EVERY 3 S THE LOAD IS CHECKED AGAIN AND "
              "IT COMES BACK BY ITSELF AS SOON AS THE NORMAL CLOCK WOULD BE ENOUGH (MORE HEAT AND BATTERY ONLY WHILE IT IS NEEDED). OFF = THE PORT NEVER TOUCHES THE CPU CLOCK. IF SYS-CLK OR HORIZONOC "
              "ALREADY SETS A CLOCK FOR THIS GAME, LEAVE IT OFF. APPLIES LIVE.";
     s.push_back(std::move(x));
@@ -770,14 +911,15 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     s.push_back(std::move(x));
   }
   // di-nx (2026-12-11, from lp3-nx 5ff17bc0 / ef5454e9): the shader-compile boost (banjo_deko3d_compile_wait_boost, read
-  // live by deko3d) next to the clock rows; OFF by default (it pulled the CPU BOOST down to the base clock in lp3-nx).
+  // live by deko3d) next to the clock rows. di-nx t52 (lp2-nx t69): ON by default: it spans the whole shader hold and
+  // the CPU BOOST clock thread leaves the clocks alone while it is on (before: OFF, it pulled the CPU BOOST down in lp3-nx).
   if (rex::cvar::GetFlagInfo("banjo_deko3d_compile_wait_boost")) {
     Setting x;
     x.label = "LOAD BOOST";
     x.key = "banjo_deko3d_compile_wait_boost";
     x.restart = false;
     x.choices = on_off();  // 0 ON, 1 OFF
-    x.default_choice = 1;  // OFF
+    x.default_choice = 0;  // ON (di-nx t52)
     x.help = "WHILE THE GAME STOPS FOR A NEW SHADER (SHORT HITCHES) THE SYSTEM'S FAST LOAD MODE PUTS THE CPU AT 1785 MHZ AND "
              "THE GPU AT 76.8 MHZ, ONLY UNTIL THE SHADER IS READY: SHORTER HITCHES. OFF = THE CLOCKS STAY AS THEY ARE. APPLIES "
              "LIVE.";
@@ -810,6 +952,33 @@ std::vector<Setting> MakeSettings(const std::string& file) {
       x.tab = GameMenuDialog::kInput;
     else if (k == "menu_color" || k == "menu_font" || k == "menu_background_opacity")
       x.tab = GameMenuDialog::kMenu;
+  }
+  // di-nx (2026-12-13, from td-nx; the user: the tests in a TESTS tab of this menu, as the other ports): one row per
+  // test of di_bench.toml beside di.toml (di_bench.h, loaded by LoadValues); A starts it and closes the menu, A on the
+  // running one stops it.
+  if (!di::bench::g_load_error.empty()) {
+    Setting x;
+    x.label = "TEST FILE";
+    x.key = "#test:0";
+    x.choices = {C("ERROR", "", "")};
+    x.help = di::bench::g_load_error;
+    x.tab = GameMenuDialog::kTests;
+    s.push_back(std::move(x));
+  }
+  for (const di::bench::Test& t : di::bench::g_tests) {
+    Setting x;
+    x.label = std::to_string(t.id) + ". " + t.name;
+    x.key = "#test:" + std::to_string(t.id);
+    const int total = t.TotalS();
+    char len[32];
+    std::snprintf(len, sizeof(len), "PRESS A (%d:%02d)", total / 60, total % 60);
+    x.choices = {C(t.error.empty() ? len : "ERROR", "", "")};
+    x.help = t.error.empty() ? t.help + (t.help.empty() ? "" : " ") +
+                                   "A STARTS IT AND CLOSES THE MENU; THE CORNER SHOWS THE STEP AND THE TIME. A ON IT AGAIN "
+                                   "STOPS IT. AT THE END EVERY SETTING GOES BACK; NOTHING IS SAVED."
+                             : "THIS TEST HAS AN ERROR IN DI_BENCH.TOML: " + t.error;
+    x.tab = GameMenuDialog::kTests;
+    s.push_back(std::move(x));
   }
   return s;
 }
@@ -916,6 +1085,7 @@ std::string TabName(int i) {
     case GameMenuDialog::kPerformance: return Tr(T_TAB_PERFORMANCE);
     case GameMenuDialog::kInput: return Tr(T_TAB_INPUT);
     case GameMenuDialog::kMenu: return Tr(T_TAB_MENU);
+    case GameMenuDialog::kTests: return "TESTS";  // di-nx (2026-12-13, from td-nx)
     default: return TrD(T_TAB_CONTROLS, i - GameMenuDialog::kP1 + 1);
   }
 }
@@ -1114,6 +1284,7 @@ void GameMenuDialog::Relabel() {
 
 void GameMenuDialog::LoadValues() {
   if (!loaded_) {
+    di::bench::Load(config_path_);  // di-nx (2026-12-13, from td-nx): di_bench.toml beside di.toml
     settings_ = MakeSettings(config_path_.filename().string());
     for (int p = 0; p < 4; ++p)
       controls_[p] = MakeControls(p);
@@ -1140,6 +1311,16 @@ void GameMenuDialog::LoadValues() {
 }
 
 void GameMenuDialog::Change(Setting& s, int step) {
+  if (s.key.rfind("#test:", 0) == 0) {  // di-nx (2026-12-13, from td-nx): the TESTS tab (di_bench.h)
+    if (step == 0)
+      return;
+    const int id = std::atoi(s.key.c_str() + 6);
+    const bool was = di::bench::Running(id);
+    di::bench::Toggle(id);
+    if (!was && di::bench::Running(id))
+      BeginClose();  // the test is played: the menu out of the way
+    return;
+  }
   // di-nx (2026-12-11, from lp3-nx 8c0acfd4 / f661edba / 66442fcb): RESTORE DEFAULTS / FACTORY SETTINGS, A twice.
   if (s.key == kRestoreKey || s.key == kFactoryKey) {
     if (g_restore_confirm != &s) {  // the first A: the second one runs it

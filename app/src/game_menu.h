@@ -62,7 +62,8 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   // di-nx (2026-12-12, modelo-menu-port LEIA-ME 1.1, XMOW 1.0.2's order): SETTINGS first (the quick menu, where the menu
   // opens), ACHIEVEMENTS, the controls tabs (only kLocalPlayers of them shown), then the subject tabs with the finer rows
   // (each shown only when it has a row). Public: a Setting names its tab.
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kGraphics, kPerformance, kInput, kMenu, kTabCount };
+  // di-nx (2026-12-13, from td-nx): kTests, the tests of di_bench.toml (only when the file is beside di.toml).
+  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kGraphics, kPerformance, kInput, kMenu, kTests, kTabCount };
 
   // One choice of a setting: its text, its value as the key takes it (SetFlagByName) and as the file writes it.
   struct Choice {

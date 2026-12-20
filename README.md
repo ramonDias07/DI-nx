@@ -5,8 +5,8 @@ recompila o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um 
 deko3d, na versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Alpha, em produção. Ainda não há release para baixar.** Este repositório tem o código-fonte do trabalho em
-> andamento. No Switch o jogo abre, passa pelos menus e chega ao gameplay em Single player, mas ainda não está estável.
+> **Primeira release jogável: [v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0).** NRO com PGO + LTO,
+> 30 FPS no portátil. Precisa do instalador da release e do seu próprio disco de Xbox 360 (Dead Island GOTY).
 
 [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
 
@@ -33,7 +33,16 @@ você gosta deste port, apoie as versões oficiais.
 - **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (com código de
   kernel, XAM e GPU herdado do [Xenia](https://xenia.jp)), e **hedge-dev** pelo
   [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
-- **devkitPro** pela toolchain do Switch (devkitA64, libnx, deko3d).
+- **NebadasSwifty** pelo [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) (estrutura do `app/`).
+- **madelrandel-blip** pelo [NFSMW Recompiled](https://github.com/madelrandel-blip/NFSMW-Recompiled), o projeto de
+  recompilação de onde os ports acima partiram.
+- **BanhMi93P** pelas correções do [sleeping-dogs-nx](https://github.com/BanhMi93P/sleeping-dogs-nx) e do
+  [dmc_devil-nx](https://github.com/BanhMi93P/dmc_devil-nx) que estão na base.
+- **devkitPro** pela toolchain do Switch (devkitA64, libnx, deko3d) e **fincs** pelo [uam](https://github.com/devkitPro/uam).
+- Ferramentas do instalador: [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
+  [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler), [zstd](https://github.com/facebook/zstd),
+  [xxHash](https://github.com/Cyan4973/xxHash), [libmspack](https://github.com/kyz/libmspack),
+  [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
 - O menu do port e várias correções vêm dos meus outros ports: [LP3-nx](https://github.com/ramonDias07/LP3-nx), LP2-nx
   e [TD-nx](https://github.com/ramonDias07/TD-nx).
 
@@ -41,20 +50,36 @@ Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](
 
 ## Instalação
 
-**Ainda sem release.** Quando houver, a ideia é seguir o mesmo formato do [LP3-nx](https://github.com/ramonDias07/LP3-nx):
-o NRO e a configuração em `switch/di-nx/`, e os arquivos do jogo e os caches de shaders gerados no PC a partir do seu
-próprio dump do disco de Xbox 360. Nada do jogo vem no repositório nem virá nas releases.
+Baixe a [release v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0):
 
-**Menu do port:** `+` e `−` juntos.
+| O que | Para quê |
+| --- | --- |
+| `di-nx-v1.0.0.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (configuração recomendada, logs desligados), `di_padrao.toml` (o que o **RESTORE DEFAULTS** do menu carrega), `README.txt` |
+| `di-nx-installer-v1.0.0.zip` | Instalador para Windows: gera `game_root/` e `deko3d_glsl.bin` a partir do seu próprio dump do disco. |
+
+1. Copie a pasta `switch` do `di-nx-v1.0.0.zip` para a raiz do cartão SD.
+2. No PC com Windows, rode o instalador com o seu dump do disco de Xbox 360 de **Dead Island Game of the Year Edition**
+   (Title ID `4B4D07DF`, `default.xex` 0.0.0.4, sem title update). Os passos estão no `README.txt` do instalador.
+3. Copie a pasta `switch` gerada para o SD, juntando com a do passo 1.
+4. Abra o `di-nx.nro` com RAM cheia (forwarder ou title takeover).
+
+Nada do jogo vem no repositório nem nas releases.
+
+**Menu do port:** `+` e `−` juntos: resolução, limite de FPS, MSAA, motion blur, distância de visão, SHADOWS,
+OBJECT SHADOWS, aviso de shaders (SHADER HOLD), controles, clock (CPU/GPU boost), contador de FPS, RESTORE DEFAULTS e
+FACTORY SETTINGS.
 
 ## Estado do port
 
-| Área | Estado (código em andamento, testes no Switch) |
+| Área | Estado (v1.0.0, testada no Switch) |
 | --- | --- |
-| Progresso | Abre, passa pelos menus, Single player chega ao gameplay com o brilho certo e roda bem. |
-| Desempenho | FPS ainda não medido. Sem PGO/LTO por enquanto. |
+| Progresso | Jogável. Single player do início ao gameplay. |
+| Desempenho | 30 FPS (limite padrão) no portátil. NRO com PGO + LTO. Carregamentos mais rápidos (descompressão e cópia de memória nativas). |
+| Resolução | Dinâmica no portátil: 720 → 675 → 630 → 585 → 540 conforme a carga; saída 720p com upscaler (nitidez ajustável). O boost de GPU só entra na resolução mais baixa. |
+| Shaders | Pipelines montados na tela de título no primeiro início. Shader novo no jogo: pausa "COMPILING NEW SHADERS" na primeira vez em cada área (pode ser desligada no menu, SHADER HOLD). |
+| Conquistas | Grava `achievements/names.toml` (PortZone). |
 | Online | Co-op / online não suportado. |
-| Problemas conhecidos | Fecha depois de alguns minutos de gameplay (correção em teste). Ainda não é estável. |
+| Problemas conhecidos | Leves listras no vidro do carro abaixo de 720p. A primeira passagem em áreas novas pausa para compilar shaders. |
 
 ## Compilar a partir do código
 
@@ -77,10 +102,13 @@ um dump próprio do disco (`default.xex` SHA-256
 
 ## Capturas no Switch
 
-Quadros de um vídeo gravado no Switch físico durante os testes. A linha laranja no alto é o aviso de shaders compilando.
+Prints e vídeos da v1.0.0 num Switch físico (contador de FPS ligado no menu).
 
-![Menu principal](docs/screenshots/di-1.jpg)
-![Escolha do save](docs/screenshots/di-2.jpg)
+![Praia do resort](docs/screenshots/di-gameplay-1.jpg)
+![Píer do resort](docs/screenshots/di-gameplay-2.jpg)
+
+- [Gameplay 1](docs/videos/di-gameplay-1.mp4)
+- [Gameplay 2](docs/videos/di-gameplay-2.mp4)
 
 ## Contribuições
 
@@ -94,9 +122,10 @@ Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositór
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
 the reNut Direct3D-level renderer on deko3d).
 
-**Alpha, work in progress: there is no release yet.** On the Switch it boots, goes through the menus and Single player
-reaches gameplay with correct brightness and runs well. FPS not measured yet; no PGO/LTO yet. Co-op/online not
-supported. Known issue: it closes after a few minutes of gameplay (fix being tested). Not stable yet.
+**First playable release: [v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0).** PGO + LTO build,
+30 FPS in handheld, dynamic resolution 720p → 540p with upscaler. Needs the release's installer and your own Xbox 360
+disc dump of Dead Island GOTY (no title update). Co-op/online not supported. Known issues: light stripes on the car
+glass below 720p; the first visit to a new area pauses to compile shaders.
 
 **Menu:** press `+` and `−` together.
 
