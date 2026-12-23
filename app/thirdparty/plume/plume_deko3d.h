@@ -1259,6 +1259,9 @@ namespace plume {
     void Deko3DSetDrawVariants(bool draw);
     // banjo-nx (2026-11-01): the pipeline this thread builds draws much slower with its generic variants: compile them now, here.
     void Deko3DSetUrgentVariants(bool urgent);
+    // di-nx (2026-12-23): on this thread, a pipeline whose variant is neither loaded nor in the cache file is not
+    // created (invalid) instead of waiting for the compile.
+    void Deko3DSetNoCompile(bool no_compile);
     // banjo-nx (2026-11-20): this thread waits (true) or no longer waits (false) for a pipeline a background thread builds
     // (Renut's render thread in TakePrebuilt): the blocking compiles skip the compile rest meanwhile. Calls in pairs.
     void Deko3DHurryCompiles(bool waiting);

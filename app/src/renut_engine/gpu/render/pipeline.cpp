@@ -30,9 +30,12 @@
 // for tools/deko3d_variant_cache.py (the DKSH cache of the deko3d back end, compiled on the PC). Any back end: the
 // constants are the renderer's. Written next to the executable.
 // sasrt-nx (2026-11-08, the user's request: "replace fxaa with banjo's optimised SMAA").
-REXCVAR_DEFINE_BOOL(di_prebuild_warm, true, "DeadIsland/Graphics",
+// di-nx (2026-12-23, GitHub issues #1-#3): off. With a short list (a new user's) the warm build left broken pictures
+// (3 of 3 starts with it on, 0 of 1 with it off, same files); the cause inside it is not known.
+REXCVAR_DEFINE_BOOL(di_prebuild_warm, false, "DeadIsland/Graphics",
                     "di-nx t55: build every listed pipeline from the cache from the start (title menu), not when a "
                     "level makes its shaders");
+REXCVAR_DECLARE(bool, di_shader_hold);  // game_menu.cpp
 REXCVAR_DEFINE_BOOL(di_depth_write_needs_z, true, "DeadIsland/Graphics",
                     "Depth write only while the depth test is on (RB_DEPTHCONTROL Z_ENABLE), as on Xenos/D3D9");
 REXCVAR_DEFINE_BOOL(sasrt_smaa_replaces_fxaa, true, "SASRT/Graphics",
@@ -921,7 +924,10 @@ struct Job {
   bool for_draw = false;
   // di-nx t55 (2026-12-19, prebuild warm): taken from the warm queue (built before the game made its shaders).
   bool from_warm = false;
+  // di-nx (2026-12-23): a draw was skipped for it (counted in g_skipped_draw_jobs until it is built).
+  bool draw_skipped = false;
 };
+std::atomic<int> g_skipped_draw_jobs{0};
 
 // banjo-nx (2026-10-28, the heap): the shared block for a layout, by its fields as the record has them.
 std::shared_ptr<const JobLayout> JobLayoutFor(const std::string &bytes, std::unique_ptr<JobLayout> fresh) {
@@ -1363,6 +1369,10 @@ void PrebuildWorker() {
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count();  // banjo-nx (2026-10-28)
     g_prebuild_epoch.fetch_add(1, std::memory_order_release);  // banjo-nx: g_spec_pending asks again
+    if (job.draw_skipped) {  // di-nx (2026-12-23)
+      job.draw_skipped = false;
+      g_skipped_draw_jobs.fetch_sub(1, std::memory_order_relaxed);
+    }
     if (job.from_warm) {  // di-nx t55
       --g_prebuild.building_warm;
       job.from_warm = false;
@@ -1414,8 +1424,14 @@ void StartWorkersLocked() {
 // queued or building (a job made now if there was none); Failed: its build failed. Render thread.
 enum class SpecState { Ready, Pending, Failed };
 SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostVertexLayout &layout,
-                              std::unique_ptr<plume::RenderPipeline> &out) {
+                              std::unique_ptr<plume::RenderPipeline> &out, bool draw_skipped = false) {
   std::lock_guard lock(g_prebuild.mutex);
+  const auto mark = [&](Job *j) {  // di-nx (2026-12-23)
+    if (draw_skipped && !j->draw_skipped) {
+      j->draw_skipped = true;
+      g_skipped_draw_jobs.fetch_add(1, std::memory_order_relaxed);
+    }
+  };
   if (g_prebuild.stop)
     return SpecState::Failed;
   auto &jobs = g_prebuild.by_hash[hash];
@@ -1438,6 +1454,7 @@ SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostV
         g_prebuild.queue.push_front(j);
         g_prebuild.work.notify_one();
       }
+      mark(j);
       return SpecState::Pending;
     }
     if (!j->pipeline)
@@ -1462,9 +1479,31 @@ SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostV
   g_prebuild.jobs.push_back(std::move(job));
   jobs.push_back(j);
   QueueOrWait(*j);
+  mark(j);
   StartWorkersLocked();
   g_prebuild.work.notify_one();
   return SpecState::Pending;
+}
+
+// di-nx (2026-12-23, GitHub issue #3's test: 21 s frozen with no notice): a frame with many new shaders compiled them one
+// by one inside its draws, and the shader hold (with its notice) only starts between frames. Once a frame has waited
+// kFrameWaitMs, a pipeline that still needs a compile goes to the workers and its draws are skipped until it is built:
+// the frame ends, the hold starts and compiles the rest. Render thread.
+constexpr double kFrameWaitMs = 250.0;
+double g_frame_wait_ms = 0.0;
+std::unordered_set<uint64_t> g_skipped_keys;  // hashes of the queued ones
+
+// Whether a worker can build the key (both of its shaders known to the prebuild, the workers not stopped).
+bool WorkerCanBuild(const PipelineKey &key) {
+  std::lock_guard lock(g_prebuild.mutex);
+  if (g_prebuild.stop)
+    return false;
+  for (const void *shader : {key.vertex_shader, key.pixel_shader}) {
+    const auto *entry = static_cast<const ShaderCacheEntry *>(shader);
+    if (entry && !g_prebuild.loaded.contains(entry))
+      return false;
+  }
+  return true;
 }
 
 // asura-nx (v1.0.0): while a specialised pipeline builds, the generic one a draw takes keeps sasrt_words[7] bits 28-31
@@ -1826,6 +1865,12 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
       generic.sasrt_words[7] = key.sasrt_words[7] & kept7;
     std::memset(generic.bound_fetch_words, 0, sizeof(generic.bound_fetch_words));  // ssasr-nx (2026-11-30)
     plume::RenderPipeline *pipeline = GetPipelineLocked(generic, inputs);
+    // di-nx (2026-12-23): no generic one yet either (skipped): asked again, whatever became of the specialised one.
+    if (!pipeline && g_last_lookup_provisional) {
+      kind = 1;
+      memo_epoch = epoch;
+      return nullptr;
+    }
     if (state == SpecState::Pending) {
       SpecPending &p = g_spec_pending[hash];
       p.key = key;
@@ -1840,11 +1885,46 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
   }
   std::unique_ptr<plume::RenderPipeline> pipeline;
   bool claimed = false;
+#if defined(PLUME_DEKO3D)
+  // di-nx (2026-12-23): see kFrameWaitMs.
+  std::unique_ptr<plume::RenderPipeline> probe;  // built without a compile
+  bool from_worker = false;
+  const bool skipped_before = g_skipped_keys.contains(hash);
+  if (skipped_before ||
+      (g_frame_wait_ms >= kFrameWaitMs && REXCVAR_GET(di_shader_hold) && WorkerCanBuild(key))) {
+    if (!skipped_before) {
+      plume::Deko3DSetNoCompile(true);
+      probe = Build(key, inputs);
+      plume::Deko3DSetNoCompile(false);
+    }
+    if (!probe) {
+      const SpecState state = SpecialisedPipeline(key, hash, *inputs.layout, pipeline, true);
+      if (state == SpecState::Pending) {
+        g_skipped_keys.insert(hash);
+        kind = 1;  // provisional: asked again
+        memo_epoch = g_prebuild_epoch.load(std::memory_order_acquire);
+        return nullptr;
+      }
+      g_skipped_keys.erase(hash);
+      from_worker = state == SpecState::Ready;
+      if (from_worker)
+        g_list.Append(key, hash, *inputs.layout);
+    }
+  }
+  const auto wait_start = std::chrono::steady_clock::now();
+  if (!from_worker && !TakePrebuilt(key, hash, pipeline, claimed)) {
+    pipeline = probe ? std::move(probe) : Build(key, inputs);
+#else
   if (!TakePrebuilt(key, hash, pipeline, claimed)) {
     pipeline = Build(key, inputs);
+#endif
     if (pipeline && !claimed)
       g_list.Append(key, hash, *inputs.layout);
   }
+#if defined(PLUME_DEKO3D)
+  g_frame_wait_ms +=
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+#endif
   if (!pipeline) {
     static uint32_t logged = 0;
     if (!ReportDeviceLost(State().device.get()) && logged++ < 32) {
@@ -2003,6 +2083,9 @@ int PrebuildBacklog() {
     n += job->stage == Job::Stage::Pending ? 1 : 0;
   return n;
 }
+
+int SkippedDrawJobs() { return g_skipped_draw_jobs.load(std::memory_order_relaxed); }
+void ResetPipelineWaitBudget() { g_frame_wait_ms = 0.0; }
 
 // di-nx t55 (2026-12-19): the warm queue waits while the shader hold runs (the hold builds only the level's jobs).
 void PrebuildWarmPause(bool paused) {

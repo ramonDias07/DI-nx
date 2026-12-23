@@ -5,7 +5,7 @@ recompila o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um 
 deko3d, na versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Primeira release jogável: [v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0).** NRO com PGO + LTO,
+> **Release atual: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (correções). NRO com PGO + LTO,
 > 30 FPS no portátil. Precisa do instalador da release e do seu próprio disco de Xbox 360 (Dead Island GOTY).
 
 [Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
@@ -50,14 +50,14 @@ Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](
 
 ## Instalação
 
-Baixe a [release v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0):
+Baixe a [release v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1). Quem já tem a v1.0.0 não precisa refazer tudo: os passos estão no texto da release.
 
 | O que | Para quê |
 | --- | --- |
-| `di-nx-v1.0.0.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (configuração recomendada, logs desligados), `di_padrao.toml` (o que o **RESTORE DEFAULTS** do menu carrega), `README.txt` |
-| `di-nx-installer-v1.0.0.zip` | Instalador para Windows: gera `game_root/` e `deko3d_glsl.bin` a partir do seu próprio dump do disco. |
+| `di-nx-v1.0.1.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (configuração recomendada, logs desligados), `di_padrao.toml` (o que o **RESTORE DEFAULTS** do menu carrega), `README.txt` |
+| `di-nx-installer-v1.0.1.zip` | Instalador para Windows: gera `game_root/`, `deko3d_glsl.bin` e os shaders já compilados (`deko3d_shaders_f77247.bin` e `.idx`) a partir do seu próprio dump do disco. |
 
-1. Copie a pasta `switch` do `di-nx-v1.0.0.zip` para a raiz do cartão SD.
+1. Copie a pasta `switch` do `di-nx-v1.0.1.zip` para a raiz do cartão SD.
 2. No PC com Windows, rode o instalador com o seu dump do disco de Xbox 360 de **Dead Island Game of the Year Edition**
    (Title ID `4B4D07DF`, `default.xex` 0.0.0.4, sem title update). Os passos estão no `README.txt` do instalador.
 3. Copie a pasta `switch` gerada para o SD, juntando com a do passo 1.
@@ -65,21 +65,21 @@ Baixe a [release v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.
 
 Nada do jogo vem no repositório nem nas releases.
 
-**Menu do port:** `+` e `−` juntos: resolução, limite de FPS, MSAA, motion blur, distância de visão, SHADOWS,
+**Menu do port:** `+` e `−` juntos: resolução, limite de FPS, motion blur, distância de visão, SHADOWS,
 OBJECT SHADOWS, aviso de shaders (SHADER HOLD), controles, clock (CPU/GPU boost), contador de FPS, RESTORE DEFAULTS e
 FACTORY SETTINGS.
 
 ## Estado do port
 
-| Área | Estado (v1.0.0, testada no Switch) |
+| Área | Estado (v1.0.1, testada no Switch) |
 | --- | --- |
 | Progresso | Jogável. Single player do início ao gameplay. |
 | Desempenho | 30 FPS (limite padrão) no portátil. NRO com PGO + LTO. Carregamentos mais rápidos (descompressão e cópia de memória nativas). |
 | Resolução | Dinâmica no portátil: 720 → 675 → 630 → 585 → 540 conforme a carga; saída 720p com upscaler (nitidez ajustável). O boost de GPU só entra na resolução mais baixa. |
-| Shaders | Pipelines montados na tela de título no primeiro início. Shader novo no jogo: pausa "COMPILING NEW SHADERS" na primeira vez em cada área (pode ser desligada no menu, SHADER HOLD). |
+| Shaders | O instalador já compila no PC os shaders conhecidos. Shader novo no jogo: pausa "COMPILING NEW SHADERS" uma vez (pode ser desligada no menu, SHADER HOLD). |
 | Conquistas | Grava `achievements/names.toml` (PortZone). |
 | Online | Co-op / online não suportado. |
-| Problemas conhecidos | Leves listras no vidro do carro abaixo de 720p. A primeira passagem em áreas novas pausa para compilar shaders. |
+| Problemas conhecidos | Leves listras no vidro do carro abaixo de 720p. Raramente o jogo trava antes da tela de título: feche e abra de novo. Um shader que o instalador ainda não conhece pausa o jogo uma vez. |
 
 ## Compilar a partir do código
 
@@ -122,10 +122,11 @@ Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositór
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
 the reNut Direct3D-level renderer on deko3d).
 
-**First playable release: [v1.0.0](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.0).** PGO + LTO build,
+**Current release: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (bug fixes). PGO + LTO build,
 30 FPS in handheld, dynamic resolution 720p → 540p with upscaler. Needs the release's installer and your own Xbox 360
 disc dump of Dead Island GOTY (no title update). Co-op/online not supported. Known issues: light stripes on the car
-glass below 720p; the first visit to a new area pauses to compile shaders.
+glass below 720p; rarely, the game can freeze before the title screen
+(close it and start it again); a shader the installer does not know yet pauses the game once.
 
 **Menu:** press `+` and `−` together.
 

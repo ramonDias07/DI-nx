@@ -16,6 +16,7 @@
 # out/deko3d_shaders_original and packages nothing (the blown-up GLSL, for testing uam on it: docs/pgr3-notes.md).
 param([switch]$NoCentroid, [switch]$Original)
 $ErrorActionPreference = "Stop"
+$env:DMC_RECOMP_KILL_LANES = "1"  # di-nx (2026-12-23, issue #4): vector kills compare all four lanes
 $root = Split-Path -Parent $PSScriptRoot
 $py = "<local-path>"  # di-nx: nothing on C:
 $exe = Join-Path $root "app\out\pc\xenos_recomp\build\XenosRecomp\XenosRecomp.exe"

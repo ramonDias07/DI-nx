@@ -13,6 +13,7 @@
 #include <mutex>
 #include <thread>  // S4ep2-XBLA-nx: PrepareListedVariants
 #include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>  // port 525
 #include <vector>
@@ -882,6 +883,28 @@ bool InstalledShaderTable(std::vector<ShaderCacheEntry> &entries, std::vector<Sh
 
 #if defined(PLUME_DEKO3D)
 
+// di-nx (2026-12-23, GitHub issue #4: the options' bars and the enemies' health bars always full): the pixel shader of
+// menu_mask_clip.mat kills what is outside its mask with KILL_GT c255.yyyy, r1.xyzw (r1 = the mask's uv, 1 - uv) and no
+// write mask; the translator (DMC_RECOMP_KILL_LANES off) compared x only, so the right edge never cut. The one shader of
+// the game's 3,908 with such a kill: its test is put right here, so the packages already on users' cards stay good.
+static void DiFixMaskClip(uint64_t hash, std::string &text) {
+  if (hash != 0xD1910E960EB39EB7ull)
+    return;
+  static constexpr std::string_view kCut = "(0.0 > DK_IN_in_var_TEXCOORD1.x)";
+  static constexpr std::string_view kWhole =
+      "((0.0 > DK_IN_in_var_TEXCOORD1.x) || (0.0 > DK_IN_in_var_TEXCOORD1.y) || "
+      "(0.0 > DK_IN_in_var_TEXCOORD1.z) || (0.0 > DK_IN_in_var_TEXCOORD1.w))";
+  if (text.find(kWhole) != std::string::npos)
+    return;  // a package made with the fix (kWhole holds kCut: not put in twice)
+  const size_t at = text.find(kCut);
+  if (at != std::string::npos)
+    text.replace(at, kCut.size(), kWhole);
+  static bool logged = false;
+  if (!std::exchange(logged, true))
+    REXLOG_INFO("[deko3d] mask clip shader {:016X}: {}", hash,
+                at != std::string::npos ? "its kill compares all four lanes" : "no cut kill found (left as it is)");
+}
+
 // banjo-nx (2026-11-01): a shader's GLSL from the package that has it, the installer's first (empty: in neither, or it did
 // not unpack). in_memory: that package is in memory (unpacking it again later reads no card).
 static std::string UnpackGlsl(uint64_t hash, uint32_t &stage, bool &in_memory) {
@@ -932,6 +955,7 @@ static std::string UnpackGlsl(uint64_t hash, uint32_t &stage, bool &in_memory) {
     }
     in_memory = true;
   }
+  DiFixMaskClip(hash, text);
   return text;
 }
 

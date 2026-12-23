@@ -552,7 +552,7 @@ inline const ModeText kModeText[blur::kMenuLanguages] = {
 // its own value, both with the single row's default (the per-mode keys' defaults are the single keys'). Only when the
 // per-mode keys rule (banjo_renut_tuning.cpp: not for a config that sets only the single key, where the single row
 // stays and its writes are the ones read) and both keys exist in this build.
-void SplitRow(std::vector<Setting>& s, const std::string& key, bool per_mode, const ModeText& mode) {
+[[maybe_unused]] void SplitRow(std::vector<Setting>& s, const std::string& key, bool per_mode, const ModeText& mode) {
   if (!per_mode || !rex::cvar::GetFlagInfo(key + "_handheld") || !rex::cvar::GetFlagInfo(key + "_docked"))
     return;
   for (size_t i = 0; i < s.size(); ++i) {
@@ -717,7 +717,8 @@ std::vector<Setting> MakeSettings(const std::string& file) {
     x.help = "No game sound at all while on. Applies live.";
     s.push_back(std::move(x));
   }
-  add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
+  // di-nx (2026-12-23, GitHub issue #5): no SMAA and MSAA rows: neither does anything in Dead Island (smaa_after_ps is
+  // empty, so SMAA never runs; the game has no multisampled target).
   // di-nx (t47, 2026-12-17, the user: the motion blur taken out, as a selectable option to test its cost):
   // di_motion_blur Off / Half / Game (src/cpu/di_motion_blur.cpp: the pak opened for Data2.pak). Off is the default.
   if (rex::cvar::GetFlagInfo("di_motion_blur")) {
@@ -772,22 +773,6 @@ std::vector<Setting> MakeSettings(const std::string& file) {
              "REDUCED SWITCHES THEM TO SIMPLER SHADOWS AT HALF THE DISTANCE; OFF DROPS THEM ALMOST AT ONCE. APPLIES AT THE "
              "NEXT START.";
     s.push_back(std::move(x));
-  }
-  // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
-  // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).
-#if defined(KATAMARI_BUILTIN_CONFIG)
-  constexpr int kMsaaDefault = 2;
-#else
-  constexpr int kMsaaDefault = 0;
-#endif
-  add(T_MSAA, "msaa_level", false, {C(kOff, "1", "1"), C("2x", "2", "2"), C("4x", "4", "4")}, kMsaaDefault,
-      Tr(H_MSAA));
-  // Port 540 (pgr3-nx): MSAA and SMAA per console mode, when the per-mode keys rule (else the rows above stay as they
-  // are: they write the keys that are read).
-  {
-    const ModeText& mode = kModeText[g_lang >= 0 && g_lang < kMenuLanguages ? g_lang : 0];
-    SplitRow(s, "banjo_renut_smaa", banjo::renut_gpu::SmaaPerMode(), mode);
-    SplitRow(s, "msaa_level", banjo::renut_gpu::MsaaPerMode(), mode);
   }
   // blur-nx (2026-11-18, the user: "make 4 core mode an option ... on by default and a warning that it is highly
   // reccomended to be left on").

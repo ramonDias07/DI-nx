@@ -2005,17 +2005,22 @@ void ShaderHold() {
   static Clock::time_point next_check{};
   static Clock::time_point cooldown_until{};
   const Clock::time_point now = Clock::now();
-  if (now < next_check || now < cooldown_until)
+  // di-nx (2026-12-23): draws skipped for their pipelines: the hold starts at once, for any number of them.
+  // Not right after one ended early (a button, the time limit): the cooldown counts then.
+  static bool ended_early = false;
+  const bool skipped = renut::gpu::SkippedDrawJobs() > 0 && !(ended_early && now < cooldown_until);
+  if (!skipped && (now < next_check || now < cooldown_until))
     return;
   next_check = now + std::chrono::milliseconds(kHoldCheckMs);
   if (!running())
     return;
   const int backlog = renut::gpu::PrebuildBacklog();
-  if (backlog < kHoldStartJobs)
+  if (backlog < (skipped ? 1 : kHoldStartJobs))
     return;
 
   const int flight = banjo::renut_gpu::deko3d::CompilesInFlight();
-  RGPU_INFO("[shader hold] start: {} pipelines queued, {} compiles in flight", backlog, flight);
+  RGPU_INFO("[shader hold] start: {} pipelines queued ({} of skipped draws), {} compiles in flight", backlog,
+            renut::gpu::SkippedDrawJobs(), flight);
   renut::gpu::PrebuildWarmPause(true);  // di-nx t55: the hold builds the level's jobs only (balanced below)
   g_shader_hold_new.store(flight > 0, std::memory_order_relaxed);
   g_shader_hold_left.store(backlog + flight, std::memory_order_relaxed);
@@ -2024,6 +2029,7 @@ void ShaderHold() {
   plume::Deko3DCompileHold(true);  // lp2-nx t68: the extra uam threads compile meanwhile (balanced below)
   rex::audio::nx::SetOutputHold(true);  // lp2-nx t37: the sound waits with the game (balanced below)
 #endif
+  ended_early = true;
   const Clock::time_point start = Clock::now();
   Clock::time_point quiet_since{};
   bool quiet = false;
@@ -2065,8 +2071,10 @@ void ShaderHold() {
         quiet = true;
         quiet_since = t;
       }
-      if (t - quiet_since >= std::chrono::milliseconds(kHoldQuietMs))
+      if (t - quiet_since >= std::chrono::milliseconds(kHoldQuietMs)) {
+        ended_early = false;  // di-nx (2026-12-23)
         break;
+      }
     } else {
       quiet = false;
     }
@@ -2109,6 +2117,7 @@ uint64_t QueueFrame(std::function<void()> work) {
   QueueUnlocked([work = std::move(work)] {
     if (static const int32_t delay = REXCVAR_GET(rr6_diag_render_delay_ms); delay > 0)  // rr6-nx
       std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+    renut::gpu::ResetPipelineWaitBudget();  // di-nx (2026-12-23)
     work();
     // The frame's work includes this item's (the present); Run adds the whole
     // item afterwards, so what is left of it counts to the next frame.

@@ -201,6 +201,10 @@ struct PipelineCounts {
 PipelineCounts PipelineCountsLocked();
 // di-nx t52 (from lp2-nx, shader hold): prebuild jobs ready to build plus the ones being built; 0 when stopped. Any thread.
 int PrebuildBacklog();
+// di-nx (2026-12-23): pipelines queued by draws that were skipped (part of the backlog): any starts the shader hold.
+int SkippedDrawJobs();
+// di-nx (2026-12-23): a new frame on the render thread: its time to wait for new pipelines starts again.
+void ResetPipelineWaitBudget();
 // di-nx t55 (2026-12-19, di_prebuild_warm): pauses the warm queue (the listed jobs built ahead) while the shader hold runs.
 void PrebuildWarmPause(bool paused);
 // banjo-nx (2026-10-28, per-draw night): whether the last GetPipelineLocked answer was provisional (a specialised key's

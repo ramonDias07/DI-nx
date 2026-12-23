@@ -1,8 +1,7 @@
 @echo off
-rem di-nx: portable toolchain folder DI_TOOLCHAIN. Called by pc_env.bat and build_switch.bat.
-if not defined DI_TOOLCHAIN (echo DI_TOOLCHAIN is not set: point it to the portable toolchain folder & exit /b 1)
-set "U=%DI_TOOLCHAIN%"
-set "U_FWD=%DI_TOOLCHAIN:\=/%"
+rem di-nx: local toolchain in usogeral (no C:, no D:). Called by pc_env.bat and build_switch.bat.
+set "U=<local-path>"
+set "U_FWD=<local-path>"
 rem MSVC 14.52 + Windows SDK 10.0.28000 (portable)
 call "%U%\compilacao\msvc-portable\msvc\setup_x64.bat" >nul || exit /b 1
 rem Python, CMake, Ninja in front of PATH
