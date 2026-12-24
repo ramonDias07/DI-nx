@@ -1,0 +1,121 @@
+# Receita do port Dead Island GOTY (base renut_nx, di-nx) - Xbox 360, Chrome Engine 5.
+# Fonte: Dead Island\trabalho (ESTADO_DI.txt, game_root-sha256.csv, scripts\shaders_da_iso.py, di_paks_release.py,
+# di_mb_pak.py, di_vis_pak.py) e di-nx\tools (renut_shader_dump.py, switch_shaders.ps1, deko3d_glsl_opt.py...).
+
+[game]
+id        = "di"
+title     = "Dead Island GOTY (Xbox 360)"
+folder    = "di-nx"         # sdmc:/switch/di-nx/ no cartao (di-nx.nro, game_root\, deko3d_glsl.bin)
+nro_version = "1.0.1"
+need_gb   = 8               # pico medido do ISO ao fim em 23/12: 6,47 GB
+done_message = "Put di-nx.nro and the other files of the release next to it if they are not there yet."
+
+[disc]
+xex        = "default.xex"
+xex_sha256 = "6bf8ae2860fcebad12d6ab2b3adc7625dd2faedc5d7ad9e0648d1298657b05cd"   # Title ID 4B4D07DF, versao 0.0.0.4
+hint       = "Use the original Xbox 360 release of Dead Island Game of the Year Edition without a title update applied (plain .iso, not CCI, GOD or ZAR)."
+
+# game_root = a arvore do disco sem $SystemUpdate (game_root-sha256.csv do DI)
+[[copy]]
+from = "default.xex"
+to   = "default.xex"
+[[copy]]
+from = "AvatarAssetPack"
+to   = "AvatarAssetPack"
+[[copy]]
+from = "nxeart"
+to   = "nxeart"
+[[copy]]
+from = "di/**"
+to   = "di/"
+
+[extract]
+extractor   = "chrome-rpack"
+scan_xex    = true
+min_shaders = 3900           # 3908 dos rpacks + 68 do xex (ESTADO_DI 11/12)
+
+# Os 12 paks que o di-nx abre no lugar de game_root/di/Data2.pak / Data3.pak, feitos do Data0/Data1 do jogador
+[[generate]]
+kind  = "dead-island-paks"
+data0 = "di/Data0.pak"
+data1 = "di/Data1.pak"
+out   = "game_root/di"
+
+[translate]
+backend        = "renut-pak"
+xenosrecomp    = "tools/renut/XenosRecomp.exe"
+shader_common  = "data/shader_common_di.h"      # o do di-nx (reblue-XenosRecomp)
+spirv_cross    = "tools/spirv-cross.exe"
+early_alpha    = "builtin"
+glsl_opt       = "builtin"                      # o otimizador comum; o glsl_patch leva ao GLSL exato do di-nx
+max_failures   = 50
+batch_size     = 6000
+tries          = 2
+ram_per_job_mb = 1000
+
+[pack]
+format     = "bdkg"
+out        = "deko3d_glsl.bin"
+zstd       = "tools/zstd/zstd.exe"
+level      = 19
+glsl_patch = "data/di_glsl.patch"   # scripts/glsl_patch_make.py: diferenca entre o GLSL do otimizador comum e o do di-nx 1.0.0
+expect     = 3977                   # entradas do deko3d_glsl.bin do di-nx 1.0.0
+
+# Cache DKSH (23/12, sessao Port Dead Island): uam PROPRIO do di-nx + UAM_BANJO_FLAGS=77247; sem a variavel nenhum sai igual ao do
+# console. O nome do arquivo leva as flags: com outro nome o NRO ignora. Lista: chave + shader + constantes, sem codigo do jogo.
+[dksh]
+list      = "data/di_variants.txt"
+uam       = "tools/di/uam.exe"
+uam_flags = "77247"
+tag       = "uam110-sw8-bnx7"
+out       = "deko3d_shaders_f77247.bin"
+need_mb   = 200
+index     = true
+
+[[expect]]
+file   = "deko3d_shaders_f77247.bin"
+sha256 = "231f436f91c28850c7e459ec86c2695e56036176c4d5d1f17a6ed3409b2c0914"   # 70390120 bytes, testado no Switch em 23/12
+[[expect]]
+file   = "deko3d_shaders_f77247.bin.idx"
+sha256 = "62544d9804b3af22062c3f0cc3cacbfdf0b4ccad50519b65113418633d7a72dd"   # 232976 bytes
+
+[[expect]]
+file   = "deko3d_glsl.bin"
+sha256 = "01904e9677374ceacbd8009649be16ad68ff02ae5a160abd1125d3ad57dcca6d"   # 7948208 bytes, refeito em 23/12 (ps_D1910E960EB39EB7 corrigido); o da 1.0.0 era e6da3437...
+
+[[expect]]
+file   = "game_root/di/Data2.pak"
+sha256 = "b5805fd29f6aef55b2e7eab0d11989a65ff596b0a9454ca88c0b6c503fcbd46a"   # 5979 bytes
+[[expect]]
+file   = "game_root/di/Data2_sr.pak"
+sha256 = "108ad4c081f111bf0037152cb71521ab77b6f2b74b8cff33e032663994d61820"   # 5984 bytes
+[[expect]]
+file   = "game_root/di/Data2_so.pak"
+sha256 = "8af83f6841d7e1a1fa45d2b70eba25eb17a0c2e75b7f724744239f184d09c66e"   # 5967 bytes
+[[expect]]
+file   = "game_root/di/Data2_mb.pak"
+sha256 = "5161aa0f10ff48e4d1176a2f8dc7b448c74af73781ebdeeac83c531f43c861ef"   # 5988 bytes
+[[expect]]
+file   = "game_root/di/Data2_mb_sr.pak"
+sha256 = "299e62b9c4935a80cae2207fd7244b74f1657998ff1ff4aac207f83253d07f91"   # 5993 bytes
+[[expect]]
+file   = "game_root/di/Data2_mb_so.pak"
+sha256 = "7015e912bb1db7529c8df5ac9c67e28b10b23a217ab4bc062dcc47385d150e12"   # 5976 bytes
+[[expect]]
+file   = "game_root/di/Data2_mbhalf.pak"
+sha256 = "17d25b83879b75b76a66d254a6ac80046b3114fe1411511ec743978ef5419570"   # 6005 bytes
+[[expect]]
+file   = "game_root/di/Data2_mbhalf_sr.pak"
+sha256 = "caeac939d99d10d5b70c24b18a6ca1e780acf28aee9cd9e7d1e61e27b79a25c9"   # 6010 bytes
+[[expect]]
+file   = "game_root/di/Data2_mbhalf_so.pak"
+sha256 = "19a15e24de58435aea1d0f935fdd8e457ab4a7c18fd23c4f3960befacc683f64"   # 5993 bytes
+[[expect]]
+file   = "game_root/di/Data3.pak"
+sha256 = "973fd6abb3c74c7367baad0608669d3cb837e6d663b41364b8f00cd99328f708"   # 17800004 bytes
+[[expect]]
+file   = "game_root/di/Data3_medium.pak"
+sha256 = "d6acd4549229088e64c39e42433f51be086e7ccd66b4579fa99eb7e233c43746"   # 17799969 bytes
+[[expect]]
+file   = "game_root/di/Data3_original.pak"
+sha256 = "a7ddd5906eae5f2be3c4323bc9363f271e26245d6992ac275b294dd76acdfda5"   # 575 bytes
