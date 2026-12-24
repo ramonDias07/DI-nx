@@ -69,6 +69,17 @@ Nada do jogo vem no repositório nem nas releases.
 OBJECT SHADOWS, aviso de shaders (SHADER HOLD), controles, clock (CPU/GPU boost), contador de FPS, RESTORE DEFAULTS e
 FACTORY SETTINGS.
 
+### ⚡ Quer mais desempenho? Use o boost automático
+
+Aperte `+` e `−` juntos para abrir o menu do port. Os boosts só ligam quando o jogo pesa e desligam sozinhos.
+
+| Opção | Padrão | Até |
+| --- | --- | --- |
+| CPU BOOST | 1428 MHz | 1785 MHz |
+| GPU BOOST | 614 MHz | 768 MHz |
+
+Valores maiores gastam mais bateria e esquentam mais o console.
+
 ## Estado do port
 
 | Área | Estado (v1.0.1, testada no Switch) |
@@ -127,6 +138,17 @@ the reNut Direct3D-level renderer on deko3d).
 disc dump of Dead Island GOTY (no title update). Co-op/online not supported. Known issues: light stripes on the car
 glass below 720p; rarely, the game can freeze before the title screen
 (close it and start it again); a shader the installer does not know yet pauses the game once.
+
+### ⚡ Want more performance? Use the auto boost
+
+Press `+` and `−` together to open the port menu. The boosts only turn on when the game is heavy, then turn off by themselves.
+
+| Option | Default | Up to |
+| --- | --- | --- |
+| CPU BOOST | 1428 MHz | 1785 MHz |
+| GPU BOOST | 614 MHz | 768 MHz |
+
+Higher values use more battery and make the console warmer.
 
 **Menu:** press `+` and `−` together.
 
