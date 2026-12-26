@@ -1,143 +1,72 @@
-# DI-nx — Dead Island para Nintendo Switch
+# DI-nx — Dead Island for Nintendo Switch
 
-Port homebrew não oficial de **Dead Island** para Nintendo Switch, a partir da edição de Xbox 360 (GOTY). O ReXGlue
-recompila o código PowerPC do jogo para ARM64, e o desenho usa o **reNut**, um renderizador no nível do Direct3D sobre
-deko3d, na versão da [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
+Unofficial homebrew port of **Dead Island** for Nintendo Switch, made from the Xbox 360 edition (GOTY). ReXGlue recompiles the
+game's PowerPC code to ARM64, and drawing uses **reNut**, a Direct3D-level renderer on deko3d, in the version from
+[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Release atual: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (correções). NRO com PGO + LTO,
-> 30 FPS no portátil. Precisa do instalador da release e do seu próprio disco de Xbox 360 (Dead Island GOTY).
+> **Current release: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (bug fixes). PGO + LTO build, 30 FPS
+> in handheld. Needs the release's installer and your own Xbox 360 disc (Dead Island GOTY).
 
-[Instalação](#instalação) · [Estado](#estado-do-port) · [Créditos](#créditos-e-referências) · [English overview](#english-overview)
+[Install](#install) · [Status](#status) · [Credits](#credits-and-references) · [Legal notice](#legal-notice)
 
-## Créditos e referências
+## Credits and references
 
-**Como eu trabalho:** na verdade sou mais um Dr. Frankenstein. Pego técnicas e partes de vários ports, encaixo e crio o que ainda falta para cada jogo rodar. Os maiores ganhos vêm de quem cria do zero: **ChanseyIsTheBest** (a base renut_nx, por trás de quase todos os ports novos de 360) e **StevensND** (NFSMW-NX, LM-NX, Gears-NX e anos de mods e patches de 60 fps para Switch). Sem eles, quase nada aqui rodaria tão bem, nem chegaria aqui tão rápido. Obrigado! Este port é feito sobre a renut_nx_ultimate_base do ChanseyIsTheBest, com a camada Horizon do SDK que veio do NFSMW-NX do StevensND.
+**How I work:** honestly, I'm more of a Dr. Frankenstein. I take techniques and pieces from many ports, fit them together, and create whatever is still missing for each game to run. The biggest gains come from people who build things from scratch: **ChanseyIsTheBest** (the renut_nx base behind almost all the new 360 ports) and **StevensND** (NFSMW-NX, LM-NX, Gears-NX, and years of Switch mods and 60 fps patches). Without them, almost nothing here would run as well as it does, or get here so fast. Thank you! This port is built on ChanseyIsTheBest's renut_nx_ultimate_base, with the Horizon SDK layer from StevensND's NFSMW-NX.
 
-> **How I work:** honestly, I'm more of a Dr. Frankenstein. I take techniques and pieces from many ports, fit them together, and create whatever is still missing for each game to run. The biggest gains come from people who build things from scratch: **ChanseyIsTheBest** (the renut_nx base behind almost all the new 360 ports) and **StevensND** (NFSMW-NX, LM-NX, Gears-NX, and years of Switch mods and 60 fps patches). Without them, almost nothing here would run as well as it does, or get here so fast. Thank you! This port is built on ChanseyIsTheBest's renut_nx_ultimate_base, with the Horizon SDK layer from StevensND's NFSMW-NX.
+### Original game
 
-### Jogo original
+- **Dead Island** was developed by **Techland** and published by **Deep Silver** (2011).
 
-- **Dead Island** foi desenvolvido pela **Techland** e publicado pela **Deep Silver** (2011).
+The game, characters, art, music, voices and design belong to their owners and the teams who made them. If you like this
+port, please support the official versions.
 
-O jogo, os personagens, a arte, a música, as vozes e o design pertencem aos seus donos e às equipes que os criaram. Se
-você gosta deste port, apoie as versões oficiais.
+### Port and tools
 
-### Port e ferramentas
-
-- **ChanseyIsTheBest** pela [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), a base
-  deste port, e pelo [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx).
-- **masterspike52** pelo [reNut](https://github.com/masterspike52/reNut), o renderizador no nível do Direct3D.
-- **StevensND** pelo [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), de onde vem a camada Horizon do SDK usada pela
+- **ChanseyIsTheBest** for [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), the base
+  of this port, and for [renut-nx](https://github.com/ChanseyIsTheBest/renut-nx).
+- **masterspike52** for [reNut](https://github.com/masterspike52/reNut), the Direct3D-level renderer.
+- **StevensND** for [nfsmw-nx](https://github.com/StevensND/nfsmw-nx), the source of the SDK's Horizon layer used by the
   base.
-- **Tom Clay e colaboradores do Xenia** pelo [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (com código de
-  kernel, XAM e GPU herdado do [Xenia](https://xenia.jp)), e **hedge-dev** pelo
+- **Tom Clay and the Xenia contributors** for the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (with kernel, XAM and
+  GPU code inherited from [Xenia](https://xenia.jp)), and **hedge-dev** for
   [XenosRecomp](https://github.com/hedge-dev/XenosRecomp).
-- **NebadasSwifty** pelo [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) (estrutura do `app/`).
-- **madelrandel-blip** pelo [NFSMW Recompiled](https://github.com/madelrandel-blip/NFSMW-Recompiled), o projeto de
-  recompilação de onde os ports acima partiram.
-- **BanhMi93P** pelas correções do [sleeping-dogs-nx](https://github.com/BanhMi93P/sleeping-dogs-nx) e do
-  [dmc_devil-nx](https://github.com/BanhMi93P/dmc_devil-nx) que estão na base.
-- **devkitPro** pela toolchain do Switch (devkitA64, libnx, deko3d) e **fincs** pelo [uam](https://github.com/devkitPro/uam).
-- Ferramentas do instalador: [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
+- **NebadasSwifty** for [masseffect-nx](https://github.com/nebadasSwifty/masseffect-nx) (`app/` structure).
+- **madelrandel-blip** for [NFSMW Recompiled](https://github.com/madelrandel-blip/NFSMW-Recompiled), the recompilation
+  project the ports above started from.
+- **BanhMi93P** for the fixes from [sleeping-dogs-nx](https://github.com/BanhMi93P/sleeping-dogs-nx) and
+  [dmc_devil-nx](https://github.com/BanhMi93P/dmc_devil-nx) that are in the base.
+- **devkitPro** for the Switch toolchain (devkitA64, libnx, deko3d) and **fincs** for
+  [uam](https://github.com/devkitPro/uam).
+- Installer tools: [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
   [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler), [zstd](https://github.com/facebook/zstd),
   [xxHash](https://github.com/Cyan4973/xxHash), [libmspack](https://github.com/kyz/libmspack),
   [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw).
-- O menu do port e várias correções vêm dos meus outros ports: [LP3-nx](https://github.com/ramonDias07/LP3-nx), LP2-nx
-  e [TD-nx](https://github.com/ramonDias07/TD-nx).
+- The port menu and several fixes come from my other ports: [LP3-nx](https://github.com/ramonDias07/LP3-nx), LP2-nx and
+  [TD-nx](https://github.com/ramonDias07/TD-nx).
 
-Todos os projetos de origem e suas licenças estão em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+All source projects and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Instalação
+## Install
 
-Baixe a [release v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1). Quem já tem a v1.0.0 não precisa refazer tudo: os passos estão no texto da release.
+Download the [v1.0.1 release](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1). If you already have v1.0.0, you don't
+need to redo everything: the steps are in the release text.
 
-| O que | Para quê |
+| File | What it is for |
 | --- | --- |
-| `di-nx-v1.0.1.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (configuração recomendada, logs desligados), `di_padrao.toml` (o que o **RESTORE DEFAULTS** do menu carrega), `README.txt` |
-| `di-nx-installer-v1.0.1.zip` | Instalador para Windows: gera `game_root/`, `deko3d_glsl.bin` e os shaders já compilados (`deko3d_shaders_f77247.bin` e `.idx`) a partir do seu próprio dump do disco. |
+| `di-nx-v1.0.1.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (recommended settings, logs off), `di_padrao.toml` (what the menu's **RESTORE DEFAULTS** loads), `README.txt` |
+| `di-nx-installer-v1.0.1.zip` | Windows installer: builds `game_root/`, `deko3d_glsl.bin` and the already compiled shaders (`deko3d_shaders_f77247.bin` and `.idx`) from your own disc dump. |
 
-1. Copie a pasta `switch` do `di-nx-v1.0.1.zip` para a raiz do cartão SD.
-2. No PC com Windows, rode o instalador com o seu dump do disco de Xbox 360 de **Dead Island Game of the Year Edition**
-   (Title ID `4B4D07DF`, `default.xex` 0.0.0.4, sem title update). Os passos estão no `README.txt` do instalador.
-3. Copie a pasta `switch` gerada para o SD, juntando com a do passo 1.
-4. Abra o `di-nx.nro` com RAM cheia (forwarder ou title takeover).
+1. Copy the `switch` folder from `di-nx-v1.0.1.zip` to the root of the SD card.
+2. On a Windows PC, run the installer with your Xbox 360 disc dump of **Dead Island Game of the Year Edition** (Title ID
+   `4B4D07DF`, `default.xex` 0.0.0.4, no title update). The steps are in the installer's `README.txt`.
+3. Copy the `switch` folder it creates to the SD card, merging it with the one from step 1.
+4. Start `di-nx.nro` with full RAM access (forwarder or title takeover).
 
-Nada do jogo vem no repositório nem nas releases.
+Nothing from the game is included in the repository or the releases.
 
-**Menu do port:** `+` e `−` juntos: resolução, limite de FPS, motion blur, distância de visão, SHADOWS,
-OBJECT SHADOWS, aviso de shaders (SHADER HOLD), controles, clock (CPU/GPU boost), contador de FPS, RESTORE DEFAULTS e
-FACTORY SETTINGS.
-
-### ⚡ Quer mais desempenho? Use o boost automático
-
-Aperte `+` e `−` juntos para abrir o menu do port. Os boosts só ligam quando o jogo pesa e desligam sozinhos.
-
-| Opção | Padrão | Até |
-| --- | --- | --- |
-| CPU BOOST | 1428 MHz | 1785 MHz |
-| GPU BOOST | 614 MHz | 768 MHz |
-
-Valores maiores gastam mais bateria e esquentam mais o console.
-
-## Estado do port
-
-| Área | Estado (v1.0.1, testada no Switch) |
-| --- | --- |
-| Progresso | Jogável. Single player do início ao gameplay. |
-| Desempenho | 30 FPS (limite padrão) no portátil. NRO com PGO + LTO. Carregamentos mais rápidos (descompressão e cópia de memória nativas). |
-| Resolução | Dinâmica no portátil: 720 → 675 → 630 → 585 → 540 conforme a carga; saída 720p com upscaler (nitidez ajustável). O boost de GPU só entra na resolução mais baixa. |
-| Shaders | O instalador já compila no PC os shaders conhecidos. Shader novo no jogo: pausa "COMPILING NEW SHADERS" uma vez (pode ser desligada no menu, SHADER HOLD). |
-| Conquistas | Grava `achievements/names.toml` (PortZone). |
-| Online | Co-op / online não suportado. |
-| Problemas conhecidos | Leves listras no vidro do carro abaixo de 720p. Raramente o jogo trava antes da tela de título: feche e abra de novo. Um shader que o instalador ainda não conhece pausa o jogo uma vez. |
-
-## Compilar a partir do código
-
-Não é necessário para jogar. Para compilar: Windows com a toolchain da renut_nx_ultimate_base (Python, CMake, Ninja,
-LLVM, devkitPro), com a pasta da toolchain portátil na variável de ambiente `DI_TOOLCHAIN` (veja `tools/di_env.bat`), e
-um dump próprio do disco (`default.xex` SHA-256
-`6BF8AE2860FCEBAD12D6AB2B3ADC7625DD2FAEDC5D7AD9E0648D1298657B05CD`, Title ID `4B4D07DF`, versão 0.0.0.4). Veja
-[docs/building.md](docs/building.md) (documentação da base) e [docs/renut_base_README.md](docs/renut_base_README.md).
-
-## O que há no código
-
-| Pasta | Conteúdo |
-| --- | --- |
-| `app/` | Camada do app e do jogo: manifesto do codegen, ganchos, ajustes do reNut para o jogo, menu do port e configuração. |
-| `sdk/` | ReXGlue SDK com a camada Horizon (Switch) da base. |
-| `shaders/` | Tradutor de shaders (XenosRecomp) da base. |
-| `tools/` | Codegen e passes sobre o código gerado, build e censos de diagnóstico. |
-| `dist/switch/` | O que vai para o cartão SD além do NRO. |
-| `docs/` | Documentação da base e as capturas (`screenshots/`). |
-
-## Capturas no Switch
-
-Prints e vídeos da v1.0.0 num Switch físico (contador de FPS ligado no menu).
-
-![Praia do resort](docs/screenshots/di-gameplay-1.jpg)
-![Píer do resort](docs/screenshots/di-gameplay-2.jpg)
-
-- [Gameplay 1](docs/videos/di-gameplay-1.mp4)
-- [Gameplay 2](docs/videos/di-gameplay-2.mp4)
-
-## Contribuições
-
-Testes, sugestões e pull requests são bem-vindos. [Issues](https://github.com/ramonDias07/DI-nx/issues)
-
-Se o projeto for útil, deixe uma estrela no GitHub para acompanhar o repositório.
-
-## English overview
-
-**DI-nx** is an unofficial Nintendo Switch homebrew port of **Dead Island** (Xbox 360, GOTY) built on
-[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) (ReXGlue static recompilation and
-the reNut Direct3D-level renderer on deko3d).
-
-**Current release: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (bug fixes). PGO + LTO build,
-30 FPS in handheld, dynamic resolution 720p → 540p with upscaler. Needs the release's installer and your own Xbox 360
-disc dump of Dead Island GOTY (no title update). Co-op/online not supported. Known issues: light stripes on the car
-glass below 720p; rarely, the game can freeze before the title screen
-(close it and start it again); a shader the installer does not know yet pauses the game once.
+**Port menu:** press `+` and `−` together: resolution, FPS cap, motion blur, view distance, SHADOWS, OBJECT SHADOWS, shader
+notice (SHADER HOLD), controls, clocks (CPU/GPU boost), FPS counter, RESTORE DEFAULTS and FACTORY SETTINGS.
 
 ### ⚡ Want more performance? Use the auto boost
 
@@ -150,40 +79,76 @@ Press `+` and `−` together to open the port menu. The boosts only turn on when
 
 Higher values use more battery and make the console warmer.
 
-**Menu:** press `+` and `−` together.
+## Status
 
-**Building:** Windows with the renut_nx_ultimate_base toolchain (set `DI_TOOLCHAIN` to its portable folder, see
-`tools/di_env.bat`) and your own disc dump (`default.xex` SHA-256 above, Title ID `4B4D07DF`). See
-[docs/building.md](docs/building.md).
+| Area | Status (v1.0.1, tested on the Switch) |
+| --- | --- |
+| Progress | Playable. Single player from the start to gameplay. |
+| Performance | 30 FPS (default cap) in handheld. PGO + LTO build. Faster loading (native decompression and memory copy). |
+| Resolution | Dynamic in handheld: 720 → 675 → 630 → 585 → 540 depending on load; 720p output with an upscaler (adjustable sharpness). The GPU boost only turns on at the lowest resolution. |
+| Shaders | The installer already compiles the known shaders on the PC. A new shader in the game pauses it once with "COMPILING NEW SHADERS" (can be turned off in the menu, SHADER HOLD). |
+| Achievements | Writes `achievements/names.toml` (PortZone). |
+| Online | Co-op / online not supported. |
+| Known issues | Light stripes on the car glass below 720p. Rarely, the game freezes before the title screen: close it and start it again. A shader the installer does not know yet pauses the game once. |
 
-**Original game and legal notice.** *Dead Island* was developed by **Techland** and published by **Deep Silver**. This is
-a non-commercial fan project. It is **not affiliated with or endorsed by** Techland, Deep Silver, Microsoft or Nintendo.
-This repository contains no game code or assets: the game files and shaders are generated on your PC from your own disc.
-Rights holders with a concern can open an issue, and the material will be reviewed or removed promptly.
+## Building from source
 
-## Apoio / Support
+Not needed to play. To build: Windows with the renut_nx_ultimate_base toolchain (Python, CMake, Ninja, LLVM, devkitPro), with
+the portable toolchain folder in the `DI_TOOLCHAIN` environment variable (see `tools/di_env.bat`), and your own disc dump
+(`default.xex` SHA-256 `6BF8AE2860FCEBAD12D6AB2B3ADC7625DD2FAEDC5D7AD9E0648D1298657B05CD`, Title ID `4B4D07DF`, version
+0.0.0.4). See [docs/building.md](docs/building.md) (the base's documentation) and
+[docs/renut_base_README.md](docs/renut_base_README.md).
 
-Se você curte o projeto e quiser apoiar / If you enjoy my work and want to support me:
+## What's in the code
+
+| Folder | Contents |
+| --- | --- |
+| `app/` | App and game layer: codegen manifest, hooks, reNut adjustments for the game, port menu and settings. |
+| `sdk/` | ReXGlue SDK with the base's Horizon (Switch) layer. |
+| `shaders/` | The base's shader translator (XenosRecomp). |
+| `tools/` | Codegen and passes over the generated code, build and diagnostic censuses. |
+| `dist/switch/` | What goes to the SD card besides the NRO. |
+| `docs/` | The base's documentation and the screenshots (`screenshots/`). |
+
+## Screenshots on the Switch
+
+Screenshots and videos of v1.0.0 on a physical Switch (FPS counter turned on in the menu).
+
+![Resort beach](docs/screenshots/di-gameplay-1.jpg)
+![Resort pier](docs/screenshots/di-gameplay-2.jpg)
+
+- [Gameplay 1](docs/videos/di-gameplay-1.mp4)
+- [Gameplay 2](docs/videos/di-gameplay-2.mp4)
+
+## Contributing
+
+Tests, suggestions and pull requests are welcome. [Issues](https://github.com/ramonDias07/DI-nx/issues)
+
+If you find the project useful, leave a star on GitHub to follow the repository.
+
+## Support
+
+If you enjoy my work and want to support me:
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/houndbrramon)
 
-## Aviso legal
+## Legal notice
 
-Este é um projeto de fãs, não oficial e sem fins lucrativos. **Não tem afiliação, patrocínio nem aprovação** da
-Techland, Deep Silver, Microsoft ou Nintendo.
+This is an unofficial, non-commercial fan project. It is **not affiliated with, sponsored or endorsed by** Techland, Deep
+Silver, Microsoft or Nintendo.
 
-- *Dead Island* é marca de seus respectivos donos.
-- *Xbox 360* é marca da Microsoft Corporation e *Nintendo Switch* é marca da Nintendo. Os nomes aparecem aqui só para
-  indicar compatibilidade.
-- Este repositório **não distribui** o jogo, seus executáveis, arquivos de dados, áudio, vídeo, texturas, shaders, código
-  recompilado nem chaves. Para compilar, é preciso um disco original adquirido legalmente e um dump feito pela própria
-  pessoa. Não peça nem compartilhe arquivos ou NROs que contenham dados do jogo.
-- Titulares de direitos com alguma objeção podem abrir uma [issue](https://github.com/ramonDias07/DI-nx/issues). O
-  material será revisto ou removido prontamente.
+- *Dead Island* is a trademark of its respective owners.
+- *Xbox 360* is a trademark of Microsoft Corporation and *Nintendo Switch* is a trademark of Nintendo. The names appear here
+  only to indicate compatibility.
+- This repository **does not distribute** the game, its executables, data files, audio, video, textures, shaders, recompiled
+  code or keys. The game files and shaders are generated on your PC from your own disc. You need a legally acquired original
+  disc and a dump you made yourself. Do not ask for or share files or NROs that contain game data.
+- Rights holders with a concern can open an [issue](https://github.com/ramonDias07/DI-nx/issues), and the material will be
+  reviewed or removed promptly.
 
-## Licenças
+## Licenses
 
-O código deste port segue a GPL-3.0, a mesma da renut_nx_ultimate_base. Os componentes de terceiros mantêm suas licenças
-(veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). A GPL-3.0 vale apenas para o código deste repositório e não
-cobre o jogo original nem os dados extraídos dele. O dump, os executáveis do jogo, a recompilação gerada, os shaders e
-caches derivados, os saves e os NROs gerados ficam no computador de quem compila.
+This port's code is under GPL-3.0, the same as renut_nx_ultimate_base. Third-party components keep their licenses (see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). GPL-3.0 applies only to the code in this repository and does not cover the
+original game or data extracted from it. The dump, game executables, generated recompilation, derived shaders and caches,
+saves and generated NROs stay on the PC of whoever builds it.
