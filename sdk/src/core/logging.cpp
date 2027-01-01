@@ -9,6 +9,7 @@
  *              See LICENSE file in the project root for full license text.
  */
 
+#include <chrono>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -33,6 +34,7 @@
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
+#include <rex/net/socket.h>
 #include <rex/platform.h>
 #include <rex/platform/env.h>
 #include <rex/sys_counters.h>
@@ -321,12 +323,24 @@ class WriterFileSink final : public spdlog::sinks::base_sink<std::mutex> {
                             dropped);
     if (batch_.empty() || !file_)
       return;
+    if (!slow_write_.empty()) {
+      batch_.insert(0, slow_write_);
+      slow_write_.clear();
+    }
     if (file_size_ > 0 && file_size_ + batch_.size() > max_size_)
       Rotate();
     if (file_) {
+      const auto sd_start = std::chrono::steady_clock::now();  // di-nx (2026-12-24): slow SD writes named
       std::fwrite(batch_.data(), 1, batch_.size(), file_);
       std::fflush(file_);
       file_size_ += batch_.size();
+      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sd_start).count();
+      const size_t bytes = batch_.size();
+      batch_.clear();
+      if (ms >= 100)  // the next batch's first line (this thread cannot log)
+        slow_write_ = fmt::format("[sd write] log: {} bytes in {} ms, ended {} ms after boot\n", bytes, ms,
+                                  std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now().time_since_epoch()).count());
     }
     batch_.clear();
   }
@@ -356,6 +370,7 @@ class WriterFileSink final : public spdlog::sinks::base_sink<std::mutex> {
   size_t file_size_ = 0;
   std::string pending_;  // mutex_
   std::string batch_;    // io_mutex_
+  std::string slow_write_;  // io_mutex_: di-nx (2026-12-24), a slow write to report
   uint64_t dropped_ = 0;  // mutex_
   bool flush_wanted_ = false, stop_ = false;  // mutex_
   std::condition_variable wake_;
@@ -413,7 +428,7 @@ class TcpLogSink : public spdlog::sinks::base_sink<std::mutex> {
 int ConnectLogNetwork(const std::string& target) {
   const size_t colon = target.rfind(':');
   if (colon == std::string::npos) return -1;
-  if (R_FAILED(socketInitializeDefault())) return -1;
+  if (!rex::net::socket_service_init()) return -1;  // shared with netplay: one init only
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
   addr.sin_port = htons(uint16_t(std::stoi(target.substr(colon + 1))));

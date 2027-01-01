@@ -566,6 +566,8 @@ void SyncDkshCacheFile(DkshCache &c) {
   fsync(fd);  // banjo-nx (2026-10-20): to the card, not only to the file system service
   const uint64_t took =
       uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  if (took >= 100000000ull)  // di-nx (2026-12-24): slow SD writes named
+    REXLOG_WARN("[sd write] shader cache: synced in {} ms", took / 1000000);
   c.syncs.fetch_add(1, std::memory_order_relaxed);
   c.sync_total_ns.fetch_add(took, std::memory_order_relaxed);
   uint64_t cur = c.sync_max_ns.load(std::memory_order_relaxed);

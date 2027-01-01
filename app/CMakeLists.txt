@@ -216,11 +216,18 @@ foreach(_shard RANGE 0 ${_banjo_hot_last_shard})
     list(APPEND BANJO_HOT_SHARD_FILES src/cpu/banjo_hot_shard_${_shard}.cpp)
 endforeach()
 
+# di-nx (2026-12-30, from lp2-nx): the updater compares the release's upload time with this build's (a build made after
+# the release is never offered it): the time of each configure. nlohmann's json.hpp comes with the SDK's inja.
+string(TIMESTAMP DI_BUILD_UNIX "%s" UTC)
+set_source_files_properties(src/di_update.cpp PROPERTIES
+    COMPILE_DEFINITIONS DI_BUILD_UNIX=${DI_BUILD_UNIX}
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../sdk/thirdparty/inja/third_party/include")
 set(RENUT_SOURCES
     src/main.cpp
     src/build_stamp.cpp  # port 193: the build stamp, the first line of every log (cmake/build_stamp.cmake)
     src/katamari_keys.cpp
     src/game_menu.cpp  # blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R on the Switch, F8 on the PC)
+    src/di_update.cpp  # di-nx (2026-12-30, from lp2-nx): with internet, installs the newest release's di-nx.nro at the start
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)

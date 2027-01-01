@@ -116,6 +116,10 @@ namespace rex::ppc {
 bool g_u64_args_whole = false;  // port 143: rex/ppc/function.h
 }  // namespace rex::ppc
 
+namespace rex::kernel::xam {
+bool FakeLive();  // xam_user.cpp: xam_fake_live or netplay on
+}  // namespace rex::kernel::xam
+
 namespace rex::system {
 
 // This is a global object initialized with the XboxkrnlModule.
@@ -1297,6 +1301,15 @@ void KernelState::RegisterNotifyListener(XNotifyListener* listener) {
   // guard runs on 2026-11-11, before any XMA kick or save access). notify_startup_listeners: "first" as before, "all"
   // (every listener of the system area gets the set once, when it is made), "second" (a test: only the second, which
   // reproduces the bad order on demand).
+  // lp2-nx t53 (Xenia netplay, kernel_state.cc): the first listener of the Live area hears XN_LIVE_CONNECTIONCHANGED
+  // (0x02000001) with S_LOGON_CONNECTION_ESTABLISHED (0x001510F0) when signed in to Live, else S_LOGON_DISCONNECTED
+  // (0x001510F1), and XN_LIVE_VOICECHAT_AWAY (0x02000009) 0. di-nx: only with netplay on; off, nothing is sent, as before.
+  if ((listener->mask() & 0x00000002) && !has_notified_live_startup_ && rex::kernel::xam::FakeLive()) {
+    has_notified_live_startup_ = true;
+    listener->EnqueueNotification(0x02000001, 0x001510F0);
+    listener->EnqueueNotification(0x02000009, 0);
+    REXSYS_INFO("notification listener of the Live area (mask {:#x}): connection established", listener->mask());
+  }
   if (!(listener->mask() & 0x00000001)) return;
   static const std::string mode = REXCVAR_GET(notify_startup_listeners);
   static uint32_t system_listeners = 0;  // counted under the global lock

@@ -688,18 +688,20 @@ REXCVAR_DEFINE_INT32(di_shader_threads_hold, 3, "Banjo/Threads",
                      "before t52")
     .range(1, 3)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(di_shader_threads_game, 2, "Banjo/Threads",
+// di-nx (2026-12-24, the user): in play as before t52 (one thread, its rests, not above the game's threads); the hold keeps
+// its three threads and no rests.
+REXCVAR_DEFINE_INT32(di_shader_threads_game, 1, "Banjo/Threads",
                      "Shader compile (uam) threads in all, 1-3, while the game plays (the pipeline prebuild's compiles; "
                      "the draws use the generic shader meanwhile). 1: one thread, as before t52")
     .range(1, 3)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(di_shader_compile_priority, 0x3A, "Banjo/Threads",
+REXCVAR_DEFINE_INT32(di_shader_compile_priority, 0x3B, "Banjo/Threads",
                      "Priority of the shader compile (uam) threads while they compile (idle, they take no CPU). 0x3A: "
                      "just above the game's own threads (0x3B): a compile goes first and the game slows meanwhile. "
                      "0: banjo_deko3d_compile_priority, as before t52")
     .range(0, 0x3B)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(di_shader_game_fast, true, "Banjo/Threads",
+REXCVAR_DEFINE_BOOL(di_shader_game_fast, false, "Banjo/Threads",
                     "In play, the background shader compiles never rest (banjo_deko3d_background_compile_share "
                     "ignored) and the extra uam threads (di_shader_threads_game) take them too. false: as before t52")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);

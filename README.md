@@ -5,7 +5,7 @@ game's PowerPC code to ARM64, and drawing uses **reNut**, a Direct3D-level rende
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
 
 > [!NOTE]
-> **Current release: [v1.0.1](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1)** (bug fixes). PGO + LTO build, 30 FPS
+> **Current release: [v1.0.2](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.2)** (System Link over the internet, automatic update). PGO + LTO build, 30 FPS
 > in handheld. Needs the release's installer and your own Xbox 360 disc (Dead Island GOTY).
 
 [Install](#install) · [Status](#status) · [Credits](#credits-and-references) · [Legal notice](#legal-notice)
@@ -36,6 +36,7 @@ port, please support the official versions.
   project the ports above started from.
 - **BanhMi93P** for the fixes from [sleeping-dogs-nx](https://github.com/BanhMi93P/sleeping-dogs-nx) and
   [dmc_devil-nx](https://github.com/BanhMi93P/dmc_devil-nx) that are in the base.
+- **spacemeowx2** for [switch-lan-play](https://github.com/spacemeowx2/switch-lan-play), the relay protocol behind the internet SYSTEM LINK.
 - **devkitPro** for the Switch toolchain (devkitA64, libnx, deko3d) and **fincs** for
   [uam](https://github.com/devkitPro/uam).
 - Installer tools: [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross),
@@ -49,15 +50,16 @@ All source projects and their licenses are listed in [THIRD_PARTY_NOTICES.md](TH
 
 ## Install
 
-Download the [v1.0.1 release](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.1). If you already have v1.0.0, you don't
+Download the [v1.0.2 release](https://github.com/ramonDias07/DI-nx/releases/tag/v1.0.2). If you already have v1.0.0, you don't
 need to redo everything: the steps are in the release text.
 
 | File | What it is for |
 | --- | --- |
-| `di-nx-v1.0.1.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (recommended settings, logs off), `di_padrao.toml` (what the menu's **RESTORE DEFAULTS** loads), `README.txt` |
+| `di-nx-v1.0.2.zip` | `switch/di-nx/di-nx.nro`, `di.toml` (recommended settings, logs off), `di_padrao.toml` (what the menu's **RESTORE DEFAULTS** loads), `README.txt` |
+| `di-nx.nro` | The same NRO on its own, for the automatic update. You do not need to download it. |
 | `di-nx-installer-v1.0.1.zip` | Windows installer: builds `game_root/`, `deko3d_glsl.bin` and the already compiled shaders (`deko3d_shaders_f77247.bin` and `.idx`) from your own disc dump. |
 
-1. Copy the `switch` folder from `di-nx-v1.0.1.zip` to the root of the SD card.
+1. Copy the `switch` folder from `di-nx-v1.0.2.zip` to the root of the SD card.
 2. On a Windows PC, run the installer with your Xbox 360 disc dump of **Dead Island Game of the Year Edition** (Title ID
    `4B4D07DF`, `default.xex` 0.0.0.4, no title update). The steps are in the installer's `README.txt`.
 3. Copy the `switch` folder it creates to the SD card, merging it with the one from step 1.
@@ -81,15 +83,16 @@ Higher values use more battery and make the console warmer.
 
 ## Status
 
-| Area | Status (v1.0.1, tested on the Switch) |
+| Area | Status (v1.0.2) |
 | --- | --- |
 | Progress | Playable. Single player from the start to gameplay. |
 | Performance | 30 FPS (default cap) in handheld. PGO + LTO build. Faster loading (native decompression and memory copy). |
 | Resolution | Dynamic in handheld: 720 → 675 → 630 → 585 → 540 depending on load; 720p output with an upscaler (adjustable sharpness). The GPU boost only turns on at the lowest resolution. |
-| Shaders | The installer already compiles the known shaders on the PC. A new shader in the game pauses it once with "COMPILING NEW SHADERS" (can be turned off in the menu, SHADER HOLD). |
+| Shaders | The installer already compiles the known shaders on the PC. New ones compile slowly in the background, and the game pauses for it with "COMPILING NEW SHADERS" only when more than 100 are waiting (can be turned off in the menu, SHADER HOLD). |
 | Achievements | Writes `achievements/names.toml` (PortZone). |
-| Online | Co-op / online not supported. |
-| Known issues | Light stripes on the car glass below 720p. Rarely, the game freezes before the title screen: close it and start it again. A shader the installer does not know yet pauses the game once. |
+| Online | SYSTEM LINK over the internet: press `+` and `−` together, open **Profile**, choose your gamertag and a server, then use SYSTEM LINK in the game. **Not yet tested between two real consoles:** reports are welcome. Xbox Live is not supported. |
+| Automatic update | From v1.0.2 on, the port looks for a new release here when it starts, if the console is online, and installs it. `di_update_check = false` in `di.toml` turns it off. |
+| Known issues | Light stripes on the car glass below 720p. Rarely, the game freezes before the title screen: close it and start it again. Some computer screens in the game can flash blue, and a breaker box on a wall can flicker between red and green as the camera moves. A shader the installer does not know yet pauses the game once. |
 
 ## Building from source
 

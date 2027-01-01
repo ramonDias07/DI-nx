@@ -9,6 +9,7 @@
  * @modified    Tom Clay, 2026 - Adapted for ReXGlue runtime
  */
 
+#include <chrono>
 #include <rex/filesystem/devices/host_path_device.h>
 #include <rex/filesystem/devices/host_path_entry.h>
 #include <rex/filesystem/devices/host_path_file.h>
@@ -981,7 +982,13 @@ X_STATUS HostPathFile::WriteSync(std::span<const uint8_t> buffer, size_t byte_of
   active_window_ = false;
   window_bytes_ = 0;
 
-  if (file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written)) {
+  // di-nx (2026-12-24): slow SD writes named (a stall of the game with idle cores).
+  const auto sd_start = std::chrono::steady_clock::now();
+  const bool written = file_handle_->Write(byte_offset, buffer.data(), buffer.size(), out_bytes_written);
+  if (const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now() - sd_start).count(); ms >= 100)
+    REXLOG_WARN("[sd write] game file: {} bytes in {} ms", buffer.size(), ms);
+  if (written) {
     return X_STATUS_SUCCESS;
   } else {
     return X_STATUS_END_OF_FILE;

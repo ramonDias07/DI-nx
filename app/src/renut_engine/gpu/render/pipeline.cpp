@@ -1113,6 +1113,7 @@ struct PipelineList {
           std::fwrite(&header, sizeof(header), 1, out);
         }
       }
+      const auto sd_start = std::chrono::steady_clock::now();  // di-nx (2026-12-24): slow SD writes named
       std::fwrite(batch.data(), 1, batch.size(), out);
       std::fflush(out);
 #if defined(_WIN32)
@@ -1120,6 +1121,9 @@ struct PipelineList {
 #else
       fsync(fileno(out));
 #endif
+      if (const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - sd_start).count(); ms >= 100)
+        RGPU_WARN("[sd write] pipeline list: {} bytes written and synced in {} ms", batch.size(), ms);
       batch.clear();
     }
   }
@@ -1337,7 +1341,8 @@ void PrebuildWorker() {
     const bool fetch_urgent = FetchSpecialised(job.key);
     static const bool round_urgent_on = REXCVAR_GET(ssasr_gpu_round_urgent);  // ssasr-nx (2026-11-25)
     const bool round_urgent = !fetch_urgent && round_urgent_on && job.for_draw && RoundSpecialised(job.key);
-    const bool urgent = fetch_urgent || round_urgent;
+    // di-nx (2026-12-24): a skipped draw's too (nothing is drawn for it meanwhile): no rest before it.
+    const bool urgent = fetch_urgent || round_urgent || job.draw_skipped;
     if (round_urgent)
       g_round_urgent_builds.fetch_add(1, std::memory_order_relaxed);
     const auto build_start = std::chrono::steady_clock::now();
@@ -1891,7 +1896,9 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
   bool from_worker = false;
   const bool skipped_before = g_skipped_keys.contains(hash);
   if (skipped_before ||
-      (g_frame_wait_ms >= kFrameWaitMs && REXCVAR_GET(di_shader_hold) && WorkerCanBuild(key))) {
+      // (2026-12-24: also while earlier skipped ones still build: one frame waits kFrameWaitMs, not each of them)
+      ((g_frame_wait_ms >= kFrameWaitMs || SkippedDrawJobs() > 0) && REXCVAR_GET(di_shader_hold) &&
+       WorkerCanBuild(key))) {
     if (!skipped_before) {
       plume::Deko3DSetNoCompile(true);
       probe = Build(key, inputs);

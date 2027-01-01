@@ -64,7 +64,12 @@ namespace {
 
 }  // namespace
 
+// lp2-nx (2026-12-24): the app's update step (app/src/lp2_update.cpp); an app without one links as before.
+extern "C" __attribute__((weak)) bool RexAppUpdateAtStart(int argc, char** argv);
+
 int main(int argc, char* argv[]) {
+  // First of all, with no thread of ours running: returning from main hands over to the loader, which opens the new NRO.
+  if (RexAppUpdateAtStart && RexAppUpdateAtStart(argc, argv)) return 0;
   auto remaining = rex::cvar::Init(argc, argv);
   rex::cvar::ApplyEnvironment();
   rex::InitLoggingEarly();

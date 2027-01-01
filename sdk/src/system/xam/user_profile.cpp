@@ -22,6 +22,10 @@
 #include <rex/system/kernel_state.h>
 #include <rex/system/xam/user_profile.h>
 
+namespace rex::kernel::xam::netplay {
+std::string DefaultGamertag();  // xlive_api.cpp
+}
+
 // pokersmash-nx (2026-11-25, its handoff 3: the PC profile run's fast fail in XamUserWriteProfileSettings).
 REXCVAR_DEFINE_BOOL(pokersmash_profile_save_no_throw, true, "Kernel",
                     "A title-specific profile setting is saved without a throw and without a write through a null "
@@ -30,6 +34,11 @@ REXCVAR_DEFINE_BOOL(pokersmash_profile_save_no_throw, true, "Kernel",
                     "build ended with a fast fail (C0000409) inside XamUserWriteProfileSettings 5 minutes into play. "
                     "false: create_directories may throw and fwrite takes whatever OpenFile returned, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// lp3-nx t73: the player's gamertag (the quick menu edits it), with Xenia's rule (profile_manager.cc IsGamertagValid):
+// 1 to 15 characters, a letter first, then letters and digits, single spaces between words. Else "User".
+REXCVAR_DEFINE_STRING(user_gamertag, "User", "Kernel",
+                      "Gamertag (1-15 characters: a letter first, then letters, digits and single spaces), "
+                      "shown to other players online");
 REXCVAR_DEFINE_BOOL(pokersmash_profile_settings_lock, true, "Kernel",
                     "The profile's settings map and list behind one lock (AddSetting and GetSetting, the only two "
                     "that touch them): XamUserWriteProfileSettings may run on one game thread while another reads a "
@@ -41,6 +50,21 @@ namespace system {
 namespace xam {
 
 namespace {
+bool IsGamertagValid(const std::string& t) {  // t73: ^[A-Za-z][A-Za-z0-9]*( [A-Za-z0-9]+)*$, 1-15
+  if (t.empty() || t.size() > 15) return false;
+  auto alpha = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+  auto alnum = [&](char c) { return alpha(c) || (c >= '0' && c <= '9'); };
+  if (!alpha(t[0]) || t.back() == ' ') return false;
+  for (size_t i = 1; i < t.size(); ++i) {
+    if (t[i] == ' ') {
+      if (t[i - 1] == ' ') return false;
+    } else if (!alnum(t[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // pokersmash-nx (pokersmash_profile_settings_lock): recursive, since AddSetting saves (SaveSetting) and GetSetting
 // loads (LoadSetting) under it. The lock covers the containers only: a Setting* that GetSetting returned is still the
 // caller's to use, and a later AddSetting of the same id frees it, as before.
@@ -59,6 +83,12 @@ UserProfile::UserProfile() {
   // "You do not have permissions to perform this operation."
   xuid_ = 0xB13EBABEBABEBABE;
   name_ = "User";
+  if (const std::string tag = REXCVAR_GET(user_gamertag); IsGamertagValid(tag)) {
+    // lp2-nx t87: a name never chosen gets this console's digits (xlive_api.cpp)
+    name_ = tag == "User" ? rex::kernel::xam::netplay::DefaultGamertag() : tag;
+  } else {
+    REXSYS_WARN("user_gamertag \"{}\" is not a valid gamertag: \"User\" instead", tag);
+  }
 
   // https://cs.rin.ru/forum/viewtopic.php?f=38&t=60668&hilit=gfwl+live&start=195
   // https://github.com/arkem/py360/blob/master/py360/constants.py

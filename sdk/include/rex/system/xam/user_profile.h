@@ -12,6 +12,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -220,7 +221,14 @@ class UserProfile {
   UserProfile();
 
   uint64_t xuid() const { return xuid_; }
-  std::string name() const { return name_; }
+  std::string name() const {
+    std::lock_guard lock(name_mutex_);
+    return name_;
+  }
+  void set_name(const std::string& name) {  // lp2-nx t93: the menu's new gamertag, while the game runs
+    std::lock_guard lock(name_mutex_);
+    name_ = name;
+  }
   uint32_t signin_state() const { return 1; }
   uint32_t type() const { return 1 | 2; /* local | online profile? */ }
 
@@ -231,6 +239,7 @@ class UserProfile {
 
  private:
   uint64_t xuid_;
+  mutable std::mutex name_mutex_;
   std::string name_;
   std::vector<std::unique_ptr<Setting>> setting_list_;
   std::unordered_map<uint32_t, Setting*> settings_;

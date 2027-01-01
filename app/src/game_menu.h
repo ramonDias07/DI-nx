@@ -63,7 +63,10 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   // opens), ACHIEVEMENTS, the controls tabs (only kLocalPlayers of them shown), then the subject tabs with the finer rows
   // (each shown only when it has a row). Public: a Setting names its tab.
   // di-nx (2026-12-13, from td-nx): kTests, the tests of di_bench.toml (only when the file is beside di.toml).
-  enum Tab { kSettings, kAchievements, kP1, kP2, kP3, kP4, kGraphics, kPerformance, kInput, kMenu, kTests, kTabCount };
+  // di-nx (2026-12-30, from lp2-nx t52): kProfile, the PROFILE tab (gamertag, online ID, internet System Link).
+  enum Tab {
+    kSettings, kAchievements, kP1, kP2, kP3, kP4, kGraphics, kPerformance, kInput, kMenu, kTests, kProfile, kTabCount
+  };
 
   // One choice of a setting: its text, its value as the key takes it (SetFlagByName) and as the file writes it.
   struct Choice {
@@ -108,6 +111,11 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   void DrawTabs(float width);
   void DrawSettingsRows(const std::vector<Setting*>& rows, bool controls, int player);
   void DrawAchievements();
+  void DrawServers();  // di-nx (2026-12-30, from lp2-nx t93): PROFILE > INTERNET SYSTEM LINK: every relay server with its ping and players
+  std::vector<int> ServerOrder() const;  // -1 = OFF, then kRelayServers' indexes, the nearest first
+  void PickServer(int server);
+  bool server_list_ = false;  // the server screen is open over the PROFILE rows
+  int server_sel_ = -1;       // the selected server itself, not its row: the rows move while the pings arrive
   void DrawFooter(float height);
   float FooterHeight(float width) const;
   float FooterKeysHeight() const;  // the footer with the buttons' line alone (the Achievements tab)
@@ -122,6 +130,7 @@ class GameMenuDialog : public rex::ui::ImGuiDialog {
   int row_[kTabCount] = {};
   bool scroll_to_row_ = false;
   std::vector<Setting> settings_;
+  std::vector<Setting> profile_;  // di-nx (2026-12-30, from lp3-nx t73 / lp2-nx): the PROFILE tab (gamertag, online XUID)
   std::vector<Setting> controls_[4];
   bool loaded_ = false;
   float row_height_ = 0.0f;

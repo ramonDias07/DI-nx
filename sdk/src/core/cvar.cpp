@@ -747,6 +747,18 @@ void LoadConfig(const std::filesystem::path& config_path) {
   }
 }
 
+// lp2-nx t96: why LoadConfig will refuse this file ("line N: ..."), empty when it will not. Reads only.
+std::string ConfigFileError(const std::string& path) {
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) return {};
+  try {
+    (void)toml::parse_file(path);
+  } catch (const toml::parse_error& err) {
+    return "line " + std::to_string(err.source().begin.line) + ": " + std::string(err.description());
+  }
+  return {};
+}
+
 const std::string& LastConfigError() {
   return g_config_error;
 }

@@ -18,6 +18,8 @@
 #include <rex/logging.h>
 #include <rex/thread.h>
 
+#include "../netplay/xlive_api.h"  // lp3-nx netplay
+#include "../netplay/xsession.h"
 // Port 528 (mw3-nx v1.0.1, 2026-12-02; hardened): XSessionCreate fills a host session's XSESSION_INFO and nonce
 // (rex/kernel/xam/xsession_info.h), and XGI 0x000B0013 (XSessionLeaveLocal / Remote) succeeds. Off: the info left as
 // the title gave it and 0x000B0013 unimplemented (X_E_FAIL), as before.
@@ -43,6 +45,11 @@ X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                                       uint32_t buffer_length) {
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
+  // lp3-nx netplay: the session messages go to XSession (fork xgi_app.cc); the rest falls through.
+  if (netplay::Enabled()) {
+    X_HRESULT netplay_result = X_E_SUCCESS;
+    if (netplay::DispatchXgiMessage(message, buffer_ptr, buffer_length, &netplay_result)) return netplay_result;
+  }
   switch (message) {
     case 0x000B0006: {
       assert_true(!buffer_length || buffer_length == 24);

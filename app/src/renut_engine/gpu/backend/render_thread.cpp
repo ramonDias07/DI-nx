@@ -1970,7 +1970,9 @@ std::string LateInputReport() {
 // the game thread waits here, at its frame boundary, until the pipeline prebuild and the deko3d compiles drain: one
 // loading pause instead of hundreds of hitches in play. Game thread only (QueueFrame's caller).
 namespace {
-constexpr int kHoldStartJobs = 16;         // pipelines ready to build that start a hold
+// di-nx (2026-12-24, the user): a hold only for more than 100 at once (16 before, and 1 with skipped draws); fewer are
+// built in the background while the game plays.
+constexpr int kHoldStartJobs = 101;        // pipelines ready to build that start a hold
 constexpr int kHoldMaxMs = 90000;          // the most one hold lasts
 constexpr int kHoldQuietMs = 500;          // nothing left for this long ends it
 constexpr int kHoldPollMs = 50;
@@ -2015,10 +2017,15 @@ void ShaderHold() {
   if (!running())
     return;
   const int backlog = renut::gpu::PrebuildBacklog();
-  if (backlog < (skipped ? 1 : kHoldStartJobs))
+  if (backlog < kHoldStartJobs)
     return;
 
   const int flight = banjo::renut_gpu::deko3d::CompilesInFlight();
+  // di-nx (2026-12-30, the user): a hold and its notice only for new shaders. Pipelines whose shaders all come from the
+  // SD cache (the logos, every loading) are built in the background with no hold and no notice; the hold starts once
+  // a compile is in flight with more than 100 queued (looked at every kHoldCheckMs).
+  if (flight <= 0)
+    return;
   RGPU_INFO("[shader hold] start: {} pipelines queued ({} of skipped draws), {} compiles in flight", backlog,
             renut::gpu::SkippedDrawJobs(), flight);
   renut::gpu::PrebuildWarmPause(true);  // di-nx t55: the hold builds the level's jobs only (balanced below)

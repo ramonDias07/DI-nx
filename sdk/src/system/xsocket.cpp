@@ -30,6 +30,13 @@
 
 #include <rex/net/socket.h>
 
+#include <chrono>
+#include <thread>
+
+#include "../kernel/xam/netplay/xlive_api.h"  // lp3-nx netplay
+#include "../kernel/xam/netplay/upnp.h"  // lp3-nx t84
+#include "../kernel/xam/netplay/lan_relay.h"  // lp2-nx t91
+
 // Standard socket types used by Xbox API emulation
 #if REX_PLATFORM_WIN32
 #include <WinSock2.h>
@@ -70,10 +77,65 @@ namespace rex::system {
 namespace {
 // Winsock error codes the offline sockets report.
 constexpr uint32_t kWsaEIntr = 10004, kWsaEWouldBlock = 10035, kWsaENetUnreach = 10051;
+
+// lp3-nx t70: the host errno as the Winsock code the game reads through WSAGetLastError. A non-blocking connect
+// reports EINPROGRESS on BSD and WSAEWOULDBLOCK on Winsock; t69 handed the game error 31 instead and LP3 gave up
+// joining the PC's session.
+uint32_t WsaFromErrno(int e) {
+  switch (e) {
+    case 0: return 0;
+    case EINTR: return 10004;
+    case EBADF: return 10009;
+    case EACCES: return 10013;
+    case EFAULT: return 10014;
+    case EINVAL: return 10022;
+    case EMFILE: return 10024;
+    case EWOULDBLOCK: return kWsaEWouldBlock;  // == EAGAIN
+    case EINPROGRESS: return kWsaEWouldBlock;  // Winsock connect on a non-blocking socket
+    case EALREADY: return 10037;
+    case ENOTSOCK: return 10038;
+    case EDESTADDRREQ: return 10039;
+    case EMSGSIZE: return 10040;
+    case ENOPROTOOPT: return 10042;
+    case EPROTONOSUPPORT: return 10043;
+    case EOPNOTSUPP: return 10045;
+    case EAFNOSUPPORT: return 10047;
+    case EADDRINUSE: return 10048;
+    case EADDRNOTAVAIL: return 10049;
+    case ENETDOWN: return 10050;
+    case ENETUNREACH: return kWsaENetUnreach;
+    case ENETRESET: return 10052;
+    case ECONNABORTED: return 10053;
+    case ECONNRESET: return 10054;
+    case ENOBUFS: return 10055;
+    case EISCONN: return 10056;
+    case ENOTCONN: return 10057;
+    case ETIMEDOUT: return 10060;
+    case ECONNREFUSED: return 10061;
+    case EHOSTUNREACH: return 10065;
+    default: return 10022;  // WSAEINVAL
+  }
+}
 constexpr uint32_t kFionbio = 0x8004667E, kFionread = 0x4004667F;
 
 // Every open offline socket, for the delivery between them.
 std::mutex g_offline_mutex;
+
+namespace netplay = rex::kernel::xam::netplay;
+
+// lp3-nx netplay (2026-12-03): a host sockaddr_in from host-order numbers. libnx has BSD's sin_len byte before a
+// one-byte family, so the guest layouts cannot be handed over raw. Ports go through the server's mappings while
+// netplay is on (fork xsocket.cc).
+sockaddr_in HostSockaddr(uint16_t port, uint32_t addr) {
+  sockaddr_in s{};
+#if defined(__SWITCH__)
+  s.sin_len = sizeof(s);
+#endif
+  s.sin_family = AF_INET;
+  s.sin_port = htons(port);
+  s.sin_addr.s_addr = htonl(addr);
+  return s;
+}
 std::vector<XSocket*> g_offline_sockets;
 std::atomic<uint32_t> g_offline_logged{0};
 
@@ -114,7 +176,7 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
     REXSYS_WARN("[net] net_diag_socket_fail: socket({}, {}, {}) fails", uint32_t(af), uint32_t(type), uint32_t(proto));
     return X_STATUS_UNSUCCESSFUL;
   }
-  if (REXCVAR_GET(net_offline_sockets)) {
+  if (REXCVAR_GET(net_offline_sockets) && !netplay::Enabled()) {
     offline_ = true;
     {
       std::lock_guard<std::mutex> lock(g_offline_mutex);
@@ -124,6 +186,7 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
     return X_STATUS_SUCCESS;
   }
 
+  if (netplay::Enabled()) netplay::EnsureInit();  // lp3-nx netplay: socket service up first
   native_handle_ = socket(af, type, proto);
   if (native_handle_ == -1) {
     REXSYS_WARN("[net] host socket({}, {}, {}) failed (errno {}); net_offline_sockets = true gives the game "
@@ -153,6 +216,7 @@ X_STATUS XSocket::Close() {
     return X_STATUS_SUCCESS;
   }
 
+  if (bound_ && type_ == X_SOCK_DGRAM && netplay::Enabled()) netplay::RelayClose(netplay::MapBindPort(bound_port_));
   int ret = rex::net::socket_close(native_handle_);
   native_handle_ = -1;
   if (ret != 0) {
@@ -174,9 +238,23 @@ X_STATUS XSocket::SetOption(uint32_t level, uint32_t optname, void* optval_ptr, 
     return X_STATUS_SUCCESS;
   }
 
-  int ret = setsockopt(native_handle_, level, optname, (char*)optval_ptr, optlen);
+  // t69: the guest value is big-endian; t68 showed SO_RCVBUF 131072 arriving as 512 and SO_REUSEADDR 1 as 16777216.
+  uint8_t host_val[8] = {};
+  const uint8_t* g = static_cast<const uint8_t*>(optval_ptr);
+  void* val = optval_ptr;
+  if (g && optlen == 4 && level == 0xFFFF && optname == 0x0080) {  // SO_LINGER: two 16-bit fields
+    const uint16_t onoff = uint16_t((g[0] << 8) | g[1]), secs = uint16_t((g[2] << 8) | g[3]);
+    std::memcpy(host_val, &onoff, 2);
+    std::memcpy(host_val + 2, &secs, 2);
+    val = host_val;
+  } else if (g && optlen == 4) {
+    const uint32_t v = (uint32_t(g[0]) << 24) | (uint32_t(g[1]) << 16) | (uint32_t(g[2]) << 8) | g[3];
+    std::memcpy(host_val, &v, 4);
+    val = host_val;
+  }
+  int ret = setsockopt(native_handle_, level, optname, (char*)val, optlen);
   if (ret < 0) {
-    // TODO: WSAGetLastError()
+    last_error_ = WsaFromErrno(errno);
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -203,9 +281,25 @@ X_STATUS XSocket::IOControl(uint32_t cmd, uint8_t* arg_ptr) {
     return X_STATUS_SUCCESS;
   }
 
+  // lp3-nx netplay: the Xbox FIONBIO / FIONREAD numbers are not the host's.
+  if (cmd == kFionbio && arg_ptr) {
+    const bool nb = memory::load_and_swap<uint32_t>(arg_ptr) != 0;
+    if (rex::net::socket_set_nonblocking(native_handle_, nb) < 0) {
+      last_error_ = WsaFromErrno(errno);
+      return X_STATUS_UNSUCCESSFUL;
+    }
+    nonblocking_ = nb;  // t77: Accept hands it to the accepted socket (Winsock does)
+    return X_STATUS_SUCCESS;
+  }
+  if (cmd == kFionread && arg_ptr) {
+    uint32_t available = 0;
+    if (rex::net::socket_bytes_available(native_handle_, &available) < 0) return X_STATUS_UNSUCCESSFUL;
+    memory::store_and_swap<uint32_t>(arg_ptr, available);
+    return X_STATUS_SUCCESS;
+  }
   int ret = rex::net::socket_ioctl(native_handle_, cmd, arg_ptr);
   if (ret < 0) {
-    // TODO: Get last error
+    last_error_ = WsaFromErrno(errno);
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -218,7 +312,20 @@ X_STATUS XSocket::Connect(N_XSOCKADDR* name, int name_len) {
     return X_STATUS_UNSUCCESSFUL;
   }
 
-  int ret = connect(native_handle_, (sockaddr*)name, name_len);
+  // lp3-nx netplay: sa_data holds the guest's big-endian port and address.
+  const auto* raw = reinterpret_cast<const uint8_t*>(name->sa_data);
+  uint16_t port = uint16_t((raw[0] << 8) | raw[1]);
+  const uint32_t addr = (uint32_t(raw[2]) << 24) | (uint32_t(raw[3]) << 16) | (uint32_t(raw[4]) << 8) | raw[5];
+  if (netplay::Enabled()) port = netplay::MapConnectPort(port);
+  sockaddr_in native = HostSockaddr(port, addr);
+  (void)name_len;
+  int ret = connect(native_handle_, reinterpret_cast<sockaddr*>(&native), sizeof(native));
+  const int err = ret < 0 ? errno : 0;
+  last_error_ = WsaFromErrno(err);
+  if (netplay::Enabled() && netplay::LogEnabled()) {  // t69: where the game's connects go
+    REXSYS_INFO("[NET] game connect to {}.{}.{}.{}:{} (guest port {}) -> {} (errno {})", addr >> 24, (addr >> 16) & 0xFF,
+                (addr >> 8) & 0xFF, addr & 0xFF, port, uint16_t((raw[0] << 8) | raw[1]), ret, err);
+  }
   if (ret < 0) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -235,13 +342,22 @@ X_STATUS XSocket::Bind(N_XSOCKADDR_IN* name, int name_len) {
     return X_STATUS_SUCCESS;
   }
 
-  int ret = bind(native_handle_, (sockaddr*)name, name_len);
+  uint16_t port = name->sin_port;
+  if (netplay::Enabled()) port = netplay::MapBindPort(port);
+  sockaddr_in native = HostSockaddr(port, name->sin_addr);
+  (void)name_len;
+  int ret = bind(native_handle_, reinterpret_cast<sockaddr*>(&native), sizeof(native));
   if (ret < 0) {
+    last_error_ = WsaFromErrno(errno);
     return X_STATUS_UNSUCCESSFUL;
   }
 
   bound_ = true;
   bound_port_ = name->sin_port;
+  // t84: the router forwards the port, so peers on other networks reach a room hosted here (fork NetDll_bind)
+  // t92: the mapped port (1001 -> 37001), as every other player. t93: always, the menu may turn the relay on later
+  if (type_ == X_SOCK_DGRAM && netplay::Enabled()) netplay::RelayOpen(port);
+  if (netplay::Enabled() && !netplay::RelayWanted()) netplay::UpnpOpenPort(name->sin_port, port, type_ == X_SOCK_STREAM);
 
   return X_STATUS_SUCCESS;
 }
@@ -253,6 +369,7 @@ X_STATUS XSocket::Listen(int backlog) {
 
   int ret = listen(native_handle_, backlog);
   if (ret < 0) {
+    last_error_ = WsaFromErrno(errno);
     return X_STATUS_UNSUCCESSFUL;
   }
 
@@ -267,17 +384,26 @@ object_ref<XSocket> XSocket::Accept(N_XSOCKADDR* name, int* name_len) {
     return nullptr;
   }
 
-  sockaddr n_sockaddr;
-  socklen_t n_name_len = sizeof(sockaddr);
-  uintptr_t ret = accept(native_handle_, &n_sockaddr, &n_name_len);
+  sockaddr_in n_sockaddr{};
+  socklen_t n_name_len = sizeof(n_sockaddr);
+  uintptr_t ret = accept(native_handle_, reinterpret_cast<sockaddr*>(&n_sockaddr), &n_name_len);
   if (ret == -1) {
+    last_error_ = WsaFromErrno(errno);
     std::memset(name, 0, *name_len);
     *name_len = 0;
     return nullptr;
   }
 
-  std::memcpy(name, &n_sockaddr, n_name_len);
-  *name_len = n_name_len;
+  // lp3-nx netplay: family, then the big-endian port and address, whatever the host layout.
+  if (*name_len >= int(sizeof(N_XSOCKADDR))) {
+    std::memset(static_cast<void*>(name), 0, sizeof(N_XSOCKADDR));
+    name->address_family = AF_INET;
+    std::memcpy(name->sa_data, &n_sockaddr.sin_port, 2);
+    std::memcpy(name->sa_data + 2, &n_sockaddr.sin_addr.s_addr, 4);
+    *name_len = sizeof(N_XSOCKADDR);
+  } else {
+    *name_len = 0;
+  }
 
   // Create a kernel object to represent the new socket, and copy parameters
   // over.
@@ -285,6 +411,11 @@ object_ref<XSocket> XSocket::Accept(N_XSOCKADDR* name, int* name_len) {
   socket->af_ = af_;
   socket->type_ = type_;
   socket->proto_ = proto_;
+  // t77, as the fork's Accept: implicitly bound to the listener's port; and the listener's non-blocking mode, which
+  // Winsock copies to the accepted socket and the Switch's stack may not.
+  socket->bound_ = true;
+  socket->bound_port_ = bound_port_;
+  if (nonblocking_ && rex::net::socket_set_nonblocking(ret, true) == 0) socket->nonblocking_ = true;
 
   return socket;
 }
@@ -293,14 +424,32 @@ int XSocket::Shutdown(int how) {
   if (offline_) {
     return 0;
   }
-  return shutdown(native_handle_, how);
+  const int ret = shutdown(native_handle_, how);
+  if (ret < 0) last_error_ = WsaFromErrno(errno);
+  return ret;
+}
+
+// lp2-nx (2026-12-23, teste92): on the Switch every recvfrom of the game failed with EFAULT (WSAGetLastError 10014) and
+// a System Link host never saw a search: its buffer is guest memory (80896 bytes there), which Horizon's socket service
+// does not take for a large transfer (the 22-byte sendto, copied, went through). Host memory in between, for the four
+// calls. A receive is capped at a UDP datagram's most; a stream's recv may return less than asked.
+constexpr uint32_t kBounceReceiveMax = 0x10000;
+std::vector<uint8_t>& BounceBuffer(size_t size) {
+  thread_local std::vector<uint8_t> buffer;
+  if (buffer.size() < size) buffer.resize(size);
+  return buffer;
 }
 
 int XSocket::Recv(uint8_t* buf, uint32_t buf_len, uint32_t flags) {
   if (offline_) {
     return RecvFrom(buf, buf_len, flags, nullptr, nullptr);
   }
-  return recv(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags);
+  const uint32_t host_len = std::min(buf_len, kBounceReceiveMax);
+  std::vector<uint8_t>& host = BounceBuffer(host_len);
+  const int ret = recv(native_handle_, reinterpret_cast<char*>(host.data()), host_len, flags);
+  if (ret < 0) last_error_ = WsaFromErrno(errno);
+  if (ret > 0) std::memcpy(buf, host.data(), size_t(ret));
+  return ret;
 }
 
 int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* from,
@@ -362,15 +511,48 @@ int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADD
   }
   */
 
+  if (bound_ && type_ == X_SOCK_DGRAM && netplay::RelayWanted()) {  // lp2-nx t91: only the relay's packets
+    for (;;) {
+      uint32_t ip = 0;
+      uint16_t port = 0;
+      const int n = netplay::RelayReceive(netplay::MapBindPort(bound_port_), buf, buf_len, &ip, &port);
+      if (n >= 0) {
+        if (from) {
+          from->sin_family = 2;  // AF_INET
+          from->sin_addr = ip;
+          from->sin_port = netplay::UnmapPort(port);  // the guest's number
+          std::memset(from->x_sin_zero, 0, sizeof(from->x_sin_zero));
+        }
+        if (from_len) *from_len = sizeof(XSOCKADDR_IN);
+        return n;
+      }
+      if (nonblocking_) {
+        last_error_ = kWsaEWouldBlock;
+        return -1;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+  }
+
   sockaddr_in nfrom;
   socklen_t nfromlen = sizeof(sockaddr_in);
-  int ret = recvfrom(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
+  const uint32_t host_len = std::min(buf_len, kBounceReceiveMax);  // lp2-nx (teste92): see BounceBuffer
+  std::vector<uint8_t>& host = BounceBuffer(host_len);
+  int ret = recvfrom(native_handle_, reinterpret_cast<char*>(host.data()), host_len, flags,
                      (sockaddr*)&nfrom, &nfromlen);
+  if (ret < 0) last_error_ = WsaFromErrno(errno);
+  if (ret > 0) std::memcpy(buf, host.data(), size_t(ret));
   if (from) {
-    from->sin_family = nfrom.sin_family;
+    from->sin_family = 2;                            // AF_INET (lp3-nx: BSD hosts have sin_len first)
     from->sin_addr = ntohl(nfrom.sin_addr.s_addr);  // BE <- BE
-    from->sin_port = nfrom.sin_port;
+    from->sin_port = ntohs(nfrom.sin_port);         // lp3-nx netplay: was stored in network order twice
+    if (netplay::Enabled()) from->sin_port = netplay::UnmapPort(from->sin_port);  // t69: the guest's port
     std::memset(from->x_sin_zero, 0, sizeof(from->x_sin_zero));
+    if (ret > 0 && netplay::LogEnabled()) {  // teste89: does anything reach the game's socket (the first 30)
+      static std::atomic<int> said{0};
+      if (said.fetch_add(1) < 30)
+        REXSYS_INFO("[NET] game recvfrom: {} bytes from {:08X}:{}", ret, uint32_t(from->sin_addr), uint16_t(from->sin_port));
+    }
   }
 
   if (from_len) {
@@ -407,7 +589,11 @@ int XSocket::Send(const uint8_t* buf, uint32_t buf_len, uint32_t flags) {
   if (offline_) {
     return int(buf_len);  // never connected: sent to nobody
   }
-  return send(native_handle_, reinterpret_cast<const char*>(buf), buf_len, flags);
+  std::vector<uint8_t>& host = BounceBuffer(buf_len);  // lp2-nx (teste92): see BounceBuffer
+  if (buf_len) std::memcpy(host.data(), buf, buf_len);
+  const int ret = send(native_handle_, reinterpret_cast<const char*>(host.data()), buf_len, flags);
+  if (ret < 0) last_error_ = WsaFromErrno(errno);
+  return ret;
 }
 
 int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* to,
@@ -443,15 +629,95 @@ int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_
   }
   */
 
-  sockaddr_in nto;
-  if (to) {
-    nto.sin_addr.s_addr = to->sin_addr;
-    nto.sin_family = to->sin_family;
-    nto.sin_port = to->sin_port;
+  if (to && type_ == X_SOCK_DGRAM && netplay::RelayWanted()) {  // lp2-nx t91: a lost packet is a UDP loss, not an error
+    const uint32_t ip = to->sin_addr;
+    netplay::RelaySend(bound_ ? netplay::MapBindPort(bound_port_) : uint16_t(0),
+                       ip == netplay::kBroadcast ? netplay::RelayBroadcast() : ip,
+                       netplay::MapConnectPort(to->sin_port), buf, buf_len);
+    return int(buf_len);
   }
 
-  return sendto(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
-                to ? (sockaddr*)&nto : nullptr, to_len);
+  // lp3-nx netplay: host byte order and layout (the old code stored the host-order numbers as they were).
+  sockaddr_in nto{};
+  if (to) {
+    uint16_t port = to->sin_port;
+    if (netplay::Enabled()) port = netplay::MapConnectPort(port);
+    uint32_t addr = to->sin_addr;
+    // lp2-nx (2026-12-23, teste88): 255.255.255.255 never left the console's router (see netplay::BroadcastIp).
+    if (netplay::Enabled() && addr == netplay::kBroadcast) {
+      addr = netplay::BroadcastIp();
+      static std::atomic<uint32_t> said{0};
+      if (netplay::LogEnabled() && said.fetch_add(1) < 12) {
+        REXSYS_INFO("[NET] game sendto broadcast: {} bytes to {}.{}.{}.{}:{} instead of 255.255.255.255", buf_len,
+                    addr >> 24, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF, port);
+      }
+    }
+    nto = HostSockaddr(port, addr);
+  }
+
+  (void)to_len;
+  std::vector<uint8_t>& host = BounceBuffer(buf_len);  // lp2-nx (teste92): see BounceBuffer
+  if (buf_len) std::memcpy(host.data(), buf, buf_len);
+  const int ret = sendto(native_handle_, reinterpret_cast<char*>(host.data()), buf_len, flags,
+                         to ? reinterpret_cast<sockaddr*>(&nto) : nullptr, to ? sizeof(nto) : 0);
+  if (ret < 0) last_error_ = WsaFromErrno(errno);
+  return ret;
+}
+
+X_STATUS XSocket::GetOption(uint32_t level, uint32_t optname, uint8_t* out_be, uint32_t* optlen) {
+  if (!out_be || !optlen || *optlen < 4) {
+    last_error_ = 10014;  // WSAEFAULT
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  uint32_t v = 0;
+  if (offline_) {
+    if (level == 0xFFFF && optname == 0x1008) v = type_ == Type::X_SOCK_STREAM ? 1 : 2;  // SO_TYPE
+  } else {
+    int host = 0;
+    socklen_t len = sizeof(host);
+    if (getsockopt(native_handle_, level, optname, &host, &len) < 0) {
+      last_error_ = WsaFromErrno(errno);
+      return X_STATUS_UNSUCCESSFUL;
+    }
+    v = uint32_t(host);
+    if (level == 0xFFFF && optname == 0x1007) v = WsaFromErrno(host);  // SO_ERROR: a pending connect's result
+  }
+  out_be[0] = uint8_t(v >> 24);
+  out_be[1] = uint8_t(v >> 16);
+  out_be[2] = uint8_t(v >> 8);
+  out_be[3] = uint8_t(v);
+  *optlen = 4;
+  return X_STATUS_SUCCESS;
+}
+
+X_STATUS XSocket::GetName(uint8_t* out, uint32_t* name_len) {
+  if (!out || !name_len || *name_len < 16) {
+    last_error_ = 10014;  // WSAEFAULT
+    return X_STATUS_UNSUCCESSFUL;
+  }
+  uint16_t port = bound_port_;
+  uint32_t addr = 0;
+  if (!offline_) {
+    sockaddr_in n{};
+    socklen_t len = sizeof(n);
+    if (getsockname(native_handle_, reinterpret_cast<sockaddr*>(&n), &len) < 0) {
+      last_error_ = WsaFromErrno(errno);
+      return X_STATUS_UNSUCCESSFUL;
+    }
+    port = ntohs(n.sin_port);
+    if (netplay::Enabled()) port = netplay::UnmapPort(port);
+    addr = ntohl(n.sin_addr.s_addr);
+  }
+  std::memset(out, 0, 16);
+  out[1] = 2;  // AF_INET, big-endian
+  out[2] = uint8_t(port >> 8);
+  out[3] = uint8_t(port);
+  out[4] = uint8_t(addr >> 24);
+  out[5] = uint8_t(addr >> 16);
+  out[6] = uint8_t(addr >> 8);
+  out[7] = uint8_t(addr);
+  *name_len = 16;
+  return X_STATUS_SUCCESS;
 }
 
 bool XSocket::QueuePacket(uint32_t src_ip, uint16_t src_port, const uint8_t* buf, size_t len) {

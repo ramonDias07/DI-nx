@@ -21,7 +21,10 @@
 #include <rex/ui/imgui_dialog.h>
 
 #include "imgui.h"
+#include "di_update.h"  // di-nx (2026-12-30, from lp2-nx): Confirm
 #include "di_bench.h"  // di-nx (2026-12-13, from td-nx): the TESTS tab's runner (its tick and its line in the corner)
+#include <rex/system/xam/signin_seen.h>  // di-nx (2026-12-31, from lp2-nx t103): the online notice's moment
+#include "di_online_tip.h"             // di-nx (2026-12-31, from lp2-nx t103)
 #include "renut_engine/gpu/banjo_renut_deko3d.h"  // CompilesInFlight (lp3-nx fbdc2a23, the shader notice)
 #include "renut_engine/overlays/app_imgui.h"       // AppImGuiReady (port 66)
 #include "renut_engine/gpu/backend/render_thread.h"  // ShaderHoldLeft (di-nx t52, shader hold from lp2-nx)
@@ -29,6 +32,7 @@
 REXCVAR_DECLARE(bool, di_show_fps);           // game_menu.cpp
 REXCVAR_DECLARE(int32_t, di_overlay_corner);  // game_menu.cpp
 REXCVAR_DECLARE(bool, di_shader_notice);      // game_menu.cpp
+REXCVAR_DECLARE(bool, di_online_tip);         // game_menu.cpp
 
 namespace banjo::renut_gpu {
 // di-nx (2026-12-11): renut_engine/gpu/banjo_renut_tuning.cpp; monotonic counters since the start (Swaps, GPU time in
@@ -50,7 +54,14 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
   // OnDraw updates the notice too). While false the drawer builds no ImGui frame at all.
   bool WantsFrame() const override {
     di::bench::Tick();  // di-nx (2026-12-13, from td-nx): the test's steps go on while the overlay draws nothing else
-    return REXCVAR_GET(di_show_fps) || UpdateNotice() || di::bench::Showing() || Holding();
+    // di-nx (2026-12-30, from lp2-nx): a version just installed counts as good once the pump has run 20 s (di_update.cpp).
+    static const auto first = std::chrono::steady_clock::now();
+    static bool confirmed = false;
+    if (!confirmed && std::chrono::steady_clock::now() - first > std::chrono::seconds(20)) {
+      confirmed = true;
+      di::update::Confirm();
+    }
+    return REXCVAR_GET(di_show_fps) || UpdateNotice() || di::bench::Showing() || Holding() || TipAlpha() > 0.0f;
   }
 
  protected:
@@ -60,16 +71,25 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
     di::bench::Tick();
     const bool bench = di::bench::Showing();
     const bool hold = Holding();
-    if (!fps_on && !notice && !bench && !hold) {
+    const float tip = TipAlpha();  // di-nx (2026-12-31, from lp2-nx t103): the online notice at the main menu
+    if (!fps_on && !notice && !bench && !hold && tip <= 0.0f) {
       have_ = false;  // a new baseline next time
       return;
     }
     if (!AppImGuiReady()) return;
-    if (menu_open_ && menu_open_()) return;  // the game menu is up (or closing): nothing in the corner
+    if (menu_open_ && menu_open_()) {  // the game menu is up (or closing): nothing in the corner
+      // di-nx (2026-12-31, from lp2-nx t103): the player opened the menu the notice points at: it does not come back
+      if (tip_state_ == 1) {
+        tip_state_ = 2;
+        REXLOG_INFO("[DI overlay] online tip: closed by the game menu");
+      }
+      return;
+    }
     // di-nx t52 (lp2-nx t31): while the game thread waits in the shader hold, the last presented frame (often a half-drawn
     // transition) stays up; black in its place, under the notice. The hold is a loading pause.
     if (hold)
       ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), io.DisplaySize, IM_COL32(0, 0, 0, 255));
+    if (tip > 0.0f && !hold) blur::DrawOnlineTip(io, tip);  // di-nx (2026-12-31, from lp2-nx t103)
     if (!fps_on && !notice && !bench) return;
     Sample();
     if (!logged_) {
@@ -141,6 +161,32 @@ class OverlayDialog final : public rex::ui::ImGuiDialog {
 
  private:
   using Clock = std::chrono::steady_clock;
+  // di-nx (2026-12-31, from lp2-nx t103): the online notice when the player reaches the main menu: once a session,
+  // kTipDelayS after the game first asks for the sign-in info (PRESS START: signin_seen.h), for kTipShowS, the last
+  // second fading. 0 = not shown now. UI thread only (mutable: WantsFrame is const).
+  static constexpr double kTipDelayS = 2.5, kTipShowS = 20.0;
+  float TipAlpha() const {
+    if (tip_state_ == 2) return 0.0f;
+    if (tip_state_ == 0) {
+      if (!REXCVAR_GET(di_online_tip) ||
+          rex::system::xam::g_signin_info_asked.load(std::memory_order_relaxed) == 0)
+        return 0.0f;
+      tip_state_ = 1;
+      tip_at_ = Clock::now();
+      REXLOG_INFO("[DI overlay] online tip: the game asked for the sign-in info, shown in {:.1f} s for {:.0f} s",
+                  kTipDelayS, kTipShowS);
+    }
+    const double s = std::chrono::duration<double>(Clock::now() - tip_at_).count() - kTipDelayS;
+    if (s >= kTipShowS || !REXCVAR_GET(di_online_tip)) {
+      tip_state_ = 2;
+      return 0.0f;
+    }
+    if (s < 0.0) return 0.0f;
+    return float(std::clamp(std::min(s / 0.4, kTipShowS - s), 0.0, 1.0));
+  }
+  mutable int tip_state_ = 0;  // 0 waiting for the main menu, 1 timing or shown, 2 done for this session
+  mutable Clock::time_point tip_at_{};
+
   enum class Notice { kOff, kCompiling, kDone, kHolding };
   mutable bool hold_compiling_ = false;  // di-nx t54: this hold compiled new shaders (else cache only)  // kHolding: di-nx t52 (shader hold)
 

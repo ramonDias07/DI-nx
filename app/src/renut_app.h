@@ -22,7 +22,9 @@
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
+#include "di_update.h"
 #include "di_overlay.h"  // di-nx (2026-12-11, from lp3-nx 7e3e6bb5 / fbdc2a23): FPS counter + shader notice corner
+extern "C" void DiJobsWatchdogStop();  // cpu/di_jobs_fence.cpp
 #include "di_clock.h"    // di-nx (2026-12-11, from lp3-nx 3d586d7b / 91873ab7): the clock boost (Release / Resume / Shutdown)
 #include "shader_prep_screen.h"  // S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
 #include "me/me_native_system.h"
@@ -192,6 +194,7 @@ public:
     // (src/me, from masseffect-nx) and the emulated Xenos GPU plugin is not loaded (ReXApp only loads it
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
+        di::update::LogStart();  // di-nx (2026-12-30, from lp2-nx): what the update at the start did
         banjo::ApplyMasterSwitches();
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
@@ -340,10 +343,14 @@ public:
 
     // di-nx (2026-12-11, from lp3-nx b82523b8): OnClosing may end the process without OnShutdown, and __libnx_exit runs
     // no atexit handler: the base clocks go back here.
-    void OnClosingEarly() override { di::clock::Shutdown(); }
+    void OnClosingEarly() override {
+        di::clock::Shutdown();
+        DiJobsWatchdogStop();
+    }
 
     void OnShutdown() override {
         di::clock::Shutdown();  // di-nx (2026-12-11, lp3-nx 3d586d7b): the base clocks back
+        DiJobsWatchdogStop();   // di-nx (2026-12-31): its thread reads guest memory and the kernel's objects
         // Port 269 (2026-11-24, the Peggle 2 session's finding): the app's own dialogs go first, while the SDK's
         // ImGuiDrawer still exists. ReXApp::OnDestroy frees the drawer right after OnShutdown, and these members
         // were destroyed only later, in the app's destructor: each ImGuiDialog destructor calls the freed drawer's
